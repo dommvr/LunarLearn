@@ -76,3 +76,95 @@ def adam_step(w, g, m, v, lr, beta1, beta2, epsilon, weight_decay, step, lr_scal
     sqrt_c2 = math.sqrt(1 - beta2 ** step)
     _adam_kernel()(w, g, m, v, lr, beta1, beta2, 1 - beta1, 1 - beta2,
                    c1, sqrt_c2, epsilon, weight_decay, lr_scale, w, m, v)
+
+
+# Reduce centered squares, not E[x**2] - E[x]**2, which loses small
+# variances around a large mean.
+@cache
+def _variance_kernel():
+    import cupy
+
+    return cupy.ReductionKernel(
+        "T x, T mean, T eps, T n", "T var, T inv_std",
+        "(x - mean) * (x - mean)", "a + b",
+        "var = a / n, inv_std = T(1) / sqrt(var + eps)",
+        "0", "lunarlearn_variance",
+    )
+
+
+# Save normalized values for backward while applying the affine transform.
+@cache
+def _normalize_kernel():
+    import cupy
+
+    return cupy.ElementwiseKernel(
+        "T x, T mean, T inv_std, T scale, T shift", "T out, T x_hat",
+        "x_hat = (x - mean) * inv_std; out = scale * x_hat + shift;",
+        "lunarlearn_normalize",
+    )
+
+
+# Complex addition accumulates two independent sums in a single reduction:
+# g = grad * scale in the real part and g * x_hat in the imaginary part.
+@cache
+def _projection_kernel():
+    import cupy
+
+    return cupy.ReductionKernel(
+        "T grad, T scale, T x_hat, T n", "T avg, T projection",
+        "complex<T>(grad * scale, grad * scale * x_hat)", "a + b",
+        "avg = a.real() / n, projection = a.imag() / n",
+        "complex<T>(0, 0)", "lunarlearn_projection", reduce_type="complex<T>",
+    )
+
+
+# Subtract the contributions through the mean and variance in one pass.
+@cache
+def _normalize_grad_kernel():
+    import cupy
+
+    return cupy.ElementwiseKernel(
+        "T grad, T scale, T x_hat, T inv_std, T avg, T projection", "T dx",
+        "dx = (grad * scale - avg - x_hat * projection) * inv_std;",
+        "lunarlearn_normalize_grad",
+    )
+
+
+def normalize(x, scale, shift, mean, epsilon):
+    """Apply affine normalization to nonempty CuPy arrays of one dtype.
+
+    Args:
+        x (cupy.ndarray): Input of arbitrary shape.
+        scale, shift (cupy.ndarray): Affine parameters broadcastable to x.
+        mean (cupy.ndarray): Mean of x with the last dimension retained.
+        epsilon (float): Stabilizer under the square root.
+
+    Returns:
+        tuple: Output and standardized input shaped like x, then variance
+        and inverse standard deviation shaped like mean.
+    """
+    import cupy
+
+    # ReductionKernel returns only the first output. Supply both buffers.
+    var, inv_std = cupy.empty_like(mean), cupy.empty_like(mean)
+    _variance_kernel()(x, mean, epsilon, x.shape[-1], var, inv_std, axis=-1, keepdims=True)
+    out, x_hat = _normalize_kernel()(x, mean, inv_std, scale, shift)
+    return out, x_hat, var, inv_std
+
+
+def normalize_grad(grad, scale, x_hat, inv_std):
+    """Differentiate last-axis affine normalization with input-dependent statistics.
+
+    Args:
+        grad, x_hat (cupy.ndarray): Upstream gradient and standardized input.
+        scale, inv_std (cupy.ndarray): Affine scale and inverse standard
+            deviation broadcastable to grad.
+
+    Returns:
+        cupy.ndarray: Input gradient of the same shape and dtype as grad.
+    """
+    import cupy
+
+    avg, projection = cupy.empty_like(inv_std), cupy.empty_like(inv_std)
+    _projection_kernel()(grad, scale, x_hat, grad.shape[-1], avg, projection, axis=-1, keepdims=True)
+    return _normalize_grad_kernel()(grad, scale, x_hat, inv_std, avg, projection)

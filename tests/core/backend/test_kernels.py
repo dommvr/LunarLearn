@@ -1,11 +1,14 @@
-"""CUDA Adam updates against the original CuPy path and CPU PyTorch."""
+"""Custom CUDA kernels against the original CuPy path and CPU PyTorch."""
+
+from functools import partial
 
 import numpy as np
 import pytest
 import torch
 
+from lunarlearn.amp import amp
 from lunarlearn.core.backend import kernels
-from lunarlearn.nn.layers import Dense
+from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, GroupNorm, InstanceNorm, LayerNorm
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
 from lunarlearn.nn.optim.schedulers import CosineAnnealing
 from tests.helpers import assert_close_torch, to_torch
@@ -264,3 +267,157 @@ def test_adam_device_rate_scale(lunar, gpu, monkeypatch, scale, array_scale):
     assert len(calls) == int(array_scale)
     rate = 0.1 * (0.5 if scale == 1.0 else scale)
     assert_close_torch(param.data, np.array([2 * (1 - rate * 0.2) - rate / 1.25]))
+
+
+# The reference and kernel paths start with identical affine parameters.
+@pytest.mark.parametrize("dtype", ["float32", "float64", "amp"])
+@pytest.mark.parametrize("kind, shape", [
+    ("last", (3, 4, 5)), ("tuple", (3, 2, 4, 5)), ("all", (2, 3, 4)),
+    ("singleton", (3, 1)), ("empty", (0, 4)), ("group", (2, 4, 3, 5)),
+    ("instance", (2, 4, 3, 5)), ("batch", (4, 3, 5)),
+    ("batch", (4, 3, 2, 5)), ("batch", (4, 3, 2, 3, 5)),
+])
+def test_affine_normalization(lunar, gpu, dtype, kind, shape):
+    lunar.use_gpu(warmup=False)
+    mixed = dtype == "amp"
+    dtype = "float32" if mixed else dtype
+    lunar.set_dtype(dtype)
+    eps = 0.013
+    if kind == "batch":
+        make = (BatchNorm1D, BatchNorm2D, BatchNorm3D)[len(shape) - 3]
+        reference = (torch.nn.BatchNorm1d, torch.nn.BatchNorm2d, torch.nn.BatchNorm3d)[len(shape) - 3]
+        ref = reference(shape[1], eps=eps)
+    elif kind == "group":
+        make = partial(GroupNorm, 2)
+        ref = torch.nn.GroupNorm(2, shape[1], eps=eps)
+    elif kind == "instance":
+        make = partial(InstanceNorm, 2)
+        ref = torch.nn.InstanceNorm2d(shape[1], eps=eps, affine=True)
+    else:
+        axis = {"tuple": (2, 3), "all": None}.get(kind, -1)
+        make = partial(LayerNorm, axis=axis)
+        ref = torch.nn.LayerNorm(shape[-1:] if axis == -1 else shape[-2:], eps=eps)
+
+    ref = ref.to(dtype=getattr(torch, dtype))
+    layers = [make(epsilon=eps) for _ in range(2)]
+    rng = np.random.default_rng(42)
+    with torch.no_grad():
+        for target in (ref.weight, ref.bias):
+            target.copy_(to_torch(rng.normal(size=target.shape).astype(dtype)))
+        for layer in layers:
+            layer.initialize(shape if isinstance(layer, LayerNorm) else shape[1:])
+            for param, target in ((layer.W, ref.weight), (layer.b, ref.bias)):
+                param.data[...] = gpu.asarray(target.numpy()).reshape(param.shape)
+
+    for step in range(4 if kind == "batch" else 1):
+        if step == 3:
+            ref.eval()
+            for layer in layers:
+                layer.eval()
+        values = (rng.normal(size=shape) + step).astype("float16" if mixed else dtype)
+        upstream = rng.normal(size=shape).astype(dtype)
+        ref.zero_grad()
+        tx = to_torch(values.astype(dtype), requires_grad=True)
+        expected = ref(tx)
+        expected.backward(to_torch(upstream))
+        targets = [expected, tx.grad.half() if mixed else tx.grad, ref.weight.grad, ref.bias.grad]
+        if kind == "batch":
+            targets.extend([ref.running_mean, ref.running_var])
+
+        plain = None
+        for enabled, layer in enumerate(layers):
+            layer.zero_grad()
+            x = lunar.Tensor(values, dtype=values.dtype, requires_grad=True)
+            seen = []
+            x.register_activation_hook(seen.append)
+            with lunar.custom_kernels(bool(enabled)), amp.autocast(enabled=mixed):
+                y = layer(x)
+            assert len(seen) == 1
+            assert y.dtype == dtype and x.dtype == values.dtype
+            with lunar.custom_kernels(not enabled):
+                y.backward(gpu.asarray(upstream))
+            actual = [y.data, x.grad, layer.W.grad, layer.b.grad]
+            if kind == "batch":
+                actual.extend([layer.running_mean, layer.running_var])
+            for i, (array, target) in enumerate(zip(actual, targets, strict=True)):
+                assert array.dtype == target.detach().numpy().dtype
+                assert_close_torch(array.reshape(target.shape), target)
+                if plain is not None:
+                    assert_close_torch(array, plain[i])
+            if not enabled:
+                plain = actual
+
+
+@pytest.mark.parametrize("special", ["constant", "large", "nan"])
+def test_layernorm_centered_variance(lunar, gpu, special):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    values = np.array([[1, 2, 3, 4], [-2, 2, -1, 1]], dtype="float32")
+    if special == "constant":
+        values[0] = 3
+    elif special == "large":
+        values += 10000
+    else:
+        values[0, 2] = np.nan
+    grad = np.array([[1, -2, 0, 1], [4, -1, 3, 2]], dtype="float32")
+    tx = to_torch(values, requires_grad=True)
+    centered = tx - tx.mean(-1, keepdim=True)
+    expected = centered / torch.sqrt(centered.square().mean(-1, keepdim=True) + 1e-5)
+    expected.backward(to_torch(grad))
+    for enabled in (False, True):
+        x = lunar.Tensor(values, requires_grad=True)
+        with lunar.custom_kernels(enabled):
+            y = LayerNorm()(x)
+            y.backward(gpu.asarray(grad))
+        for array, target in ((y.data, expected), (x.grad, tx.grad)):
+            np.testing.assert_allclose(gpu.asnumpy(array), target.detach().numpy(),
+                                       rtol=1e-4, atol=1e-5, equal_nan=True)
+
+
+@pytest.mark.parametrize("kind", ["last", "positive", "tuple", "all", "train", "eval", "singleton", "empty"])
+def test_normalization_switch(lunar, gpu, monkeypatch, kind):
+    lunar.use_gpu(warmup=False)
+    names = ["_variance_kernel", "_normalize_kernel", "_projection_kernel", "_normalize_grad_kernel"]
+    calls = []
+
+    def spy(name, factory):
+        def counted():
+            if not enabled:
+                pytest.fail("The reference path requested a normalization kernel")
+            calls.append(name)
+            return factory()
+        return counted
+
+    for name in names:
+        monkeypatch.setattr(kernels, name, spy(name, getattr(kernels, name)))
+    for enabled in (False, True):
+        shape = {"singleton": (17, 1), "empty": (0, 3, 4)}.get(kind, (2, 3, 4))
+        x = lunar.Tensor(gpu.ones(shape), requires_grad=True)
+        if kind in ("train", "eval"):
+            layer = BatchNorm1D()
+            if kind == "eval":
+                layer.eval()
+        else:
+            layer = LayerNorm(axis={"tuple": (1, 2), "all": None, "positive": 2}.get(kind, -1))
+        with lunar.custom_kernels(enabled):
+            y = layer(x)
+        with lunar.custom_kernels(not enabled):
+            y.backward(gpu.ones_like(y.data))
+        assert calls == (names if enabled and kind in ("last", "positive") else [])
+
+
+@pytest.mark.parametrize("shape", [(17, 1), (33, 7, 1)])
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_singleton_input_gradient(lunar, gpu, shape, dtype):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    rng = np.random.default_rng(42)
+    layer = LayerNorm()
+    layer.initialize(shape)
+    layer.W.data[...] = rng.normal()
+    x = lunar.Tensor(rng.normal(size=shape).astype(dtype), requires_grad=True)
+    with lunar.custom_kernels(True):
+        y = layer(x)
+    y.backward(gpu.asarray(rng.normal(size=shape), dtype=dtype))
+    # Each value equals its own mean, so the output is independent of x.
+    np.testing.assert_array_equal(gpu.asnumpy(x.grad), np.zeros(shape, dtype=dtype))

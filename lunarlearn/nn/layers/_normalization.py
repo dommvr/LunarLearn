@@ -1,6 +1,7 @@
 """Normalizations shared by the layers, each as one operation of the graph."""
 
 from lunarlearn.core import Tensor, ops
+from lunarlearn.core.backend import kernels
 from lunarlearn.core.tensor.utils import ensure_tensor, promote_dtype, unbroadcast
 
 
@@ -45,27 +46,40 @@ def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="no
 
     if from_input:
         mean = values.mean(axis=axis, keepdims=True)
-        x_hat = values - mean
-        var = (x_hat * x_hat).mean(axis=axis, keepdims=True)
+    # Only last-axis reductions paid off. For singleton groups, a fused
+    # multiply-subtract can leave a rounding residual instead of exact zero.
+    fused = (
+        from_input and values.size and values.ndim
+        and axis in (-1, values.ndim - 1)
+        and values.shape[-1] > 1
+        and kernels.usable(Z.data, W.data, b.data, mean)
+    )
+    if fused:
+        data, x_hat, var, inv_std = kernels.normalize(values, W.data, b.data, mean, epsilon)
     else:
         x_hat = values - mean
-    inv_std = 1.0 / xp.sqrt(var + epsilon)
-    x_hat *= inv_std  # x_hat is a new array, so scale the centered values in place
+        if from_input:
+            var = (x_hat * x_hat).mean(axis=axis, keepdims=True)
+        inv_std = 1.0 / xp.sqrt(var + epsilon)
+        x_hat *= inv_std  # x_hat is a new array, so scale the centered values in place
 
-    data = W.data * x_hat
-    data += b.data
+        data = W.data * x_hat
+        data += b.data
     out = Tensor._from_result(data, dtype)
     out.is_leaf = False
     out.grad_fn = name
 
     def _backward(grad_out):
         if Z.requires_grad:
-            g = grad_out * W.data
-            if from_input:
-                projection = (g * x_hat).mean(axis=axis, keepdims=True)
-                g -= g.mean(axis=axis, keepdims=True)
-                g -= x_hat * projection
-            g *= inv_std
+            if fused:
+                g = kernels.normalize_grad(grad_out, W.data, x_hat, inv_std)
+            else:
+                g = grad_out * W.data
+                if from_input:
+                    projection = (g * x_hat).mean(axis=axis, keepdims=True)
+                    g -= g.mean(axis=axis, keepdims=True)
+                    g -= x_hat * projection
+                g *= inv_std
             Z._accumulate_grad(g)
         if W.requires_grad:
             W._accumulate_grad(unbroadcast(grad_out * x_hat, W.shape))
