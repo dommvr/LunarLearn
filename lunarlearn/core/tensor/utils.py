@@ -5,6 +5,7 @@ from functools import cache, partialmethod
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core.backend import kernels
 from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
 from .parameter import Parameter
 
@@ -1073,6 +1074,13 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
     H_out = (H - (dH * (kH - 1) + 1)) // sH + 1
     W_out = (W - (dW * (kW - 1) + 1)) // sW + 1
+
+    dims = (m, C, H, W, kH, kW, H_out, W_out, sH, sW, dH, dW)
+    if (kH * kW > 1 and kernels._window_usable(cols, dims)
+            and cols.shape == (C * kH * kW, H_out * W_out * m)):
+        total = xp.empty((C, H, W, m), dtype=_scatter_sum_dtype(cols.dtype))
+        kernels._col2im_kernel()(cols, *dims, total)
+        return total.transpose(3, 0, 1, 2).astype(cols.dtype, order="C")
 
     # Windows overlap, so one pixel can collect values from many columns. But for a fixed
     # kernel offset (ki, kj), different windows write to different pixels, because

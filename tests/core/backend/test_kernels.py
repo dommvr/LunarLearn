@@ -421,3 +421,107 @@ def test_singleton_input_gradient(lunar, gpu, shape, dtype):
     y.backward(gpu.asarray(rng.normal(size=shape), dtype=dtype))
     # Each value equals its own mean, so the output is independent of x.
     np.testing.assert_array_equal(gpu.asnumpy(x.grad), np.zeros(shape, dtype=dtype))
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("kernel", [2, 3, 5, 7, (3, 1), (2, 5)])
+def test_window_grid(lunar, gpu, dtype, kernel):
+    from lunarlearn.core.tensor import utils
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float64" if dtype == "float64" else "float32")
+    rng = np.random.default_rng(42)
+    for stride in (1, 2, 3, (1, 2)):
+        for dilation in (1, 2):
+            shape = (1, 1, 16, 17) if stride == 3 else (3, 2, 16, 17)
+            values = rng.standard_normal(shape).astype(dtype)
+            x = gpu.asarray(values)
+            args = kernel, stride, dilation
+            options = dict(kernel_size=kernel, stride=stride, dilation=dilation)
+            unfolded = torch.nn.functional.unfold(torch.from_numpy(values).double(), **options)
+            expected = unfolded.permute(1, 2, 0).reshape(unfolded.size(1), -1)
+            # Dyadic weights make the fold independent of torch's summation order.
+            weights = rng.integers(-1000, 1000, size=expected.shape).astype(dtype) / 128
+            cols = gpu.asarray(weights)
+            blocks = torch.from_numpy(weights).double().reshape(expected.size(0), -1, shape[0])
+            folded = torch.nn.functional.fold(blocks.permute(2, 0, 1), shape[2:], **options)
+            with lunar.custom_kernels(False):
+                plain = utils.im2col(x, *args)
+                total = utils.col2im(cols, shape, *args)
+            actual = utils.im2col(x, *args)
+            image = utils.col2im(cols, shape, *args)
+            assert actual.shape == expected.shape and image.shape == shape
+            assert actual.dtype == image.dtype == np.dtype(dtype)
+            assert actual.get().tobytes() == plain.get().tobytes() == expected.numpy().astype(dtype).tobytes()
+            assert image.get().tobytes() == total.get().tobytes() == folded.numpy().astype(dtype).tobytes()
+            assert image.flags.c_contiguous and actual.flags.c_contiguous
+
+
+@pytest.mark.parametrize("master", ["float32", "float64"])
+def test_window_accumulation_order(lunar, gpu, master):
+    from lunarlearn.core.tensor import utils
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype(master)
+    rng = np.random.default_rng(23)
+    for dtype in ("float16", master):
+        cols = gpu.asarray(rng.standard_normal((49, 64)).astype(dtype))
+        with lunar.custom_kernels(False):
+            expected = utils.col2im(cols, (1, 1, 14, 14), 7, 1)
+        actual = utils.col2im(cols, (1, 1, 14, 14), 7, 1)
+        assert actual.get().tobytes() == expected.get().tobytes()
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_window_switch_and_adjoint(lunar, gpu, monkeypatch, mixed):
+    from lunarlearn.core.tensor import utils
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    calls = []
+
+    factory = kernels._col2im_kernel
+
+    def counted():
+        assert enabled
+        calls.append("fold")
+        return factory()
+
+    monkeypatch.setattr(kernels, "_col2im_kernel", counted)
+    values = np.arange(2 * 3 * 7 * 9, dtype="float32").reshape(2, 3, 7, 9) / 128
+    for enabled in (False, True):
+        x = lunar.Tensor(values, requires_grad=True)
+        with lunar.custom_kernels(enabled), amp.autocast(enabled=mixed):
+            cols = lunar.ops.im2col(x, 3, 2)
+            image = lunar.ops.col2im(cols, x.shape, 3, 2)
+        with lunar.custom_kernels(not enabled):
+            image.backward(gpu.ones_like(image.data))
+        result = [a.get() for a in (cols.data, image.data, x.grad)]
+        if not enabled:
+            plain = result
+        else:
+            for a, b in zip(result, plain, strict=True):
+                np.testing.assert_array_equal(a, b)
+    assert calls == ["fold"] * 2
+    ref = to_torch(values, requires_grad=True)
+    windows = torch.nn.functional.unfold(ref, 3, stride=2)
+    folded = torch.nn.functional.fold(windows, (7, 9), 3, stride=2)
+    folded.sum().backward()
+    np.testing.assert_array_equal(result[1], folded.detach().numpy())
+    np.testing.assert_array_equal(result[2], ref.grad.numpy())
+
+    calls.clear()
+    utils.col2im(x.data.reshape(3, -1), x.shape, 1, 1)
+    utils.col2im(cols.data.astype("int32"), x.shape, 3, 2)
+    utils.col2im(gpu.asfortranarray(cols.data), x.shape, 3, 2)
+    assert not calls
+
+    ref = to_torch(values, requires_grad=True)
+    expected = torch.nn.functional.avg_pool2d(ref, 3, 2)
+    expected.sum().backward()
+    x = lunar.Tensor(values, requires_grad=True)
+    pooled = lunar.ops.avg_pool2d(x, 3, 2, 0)
+    pooled.backward(gpu.ones_like(pooled.data))
+    assert_close_torch(pooled, expected)
+    assert_close_torch(x.grad, ref.grad)
+    assert calls == ["fold"]

@@ -3285,6 +3285,7 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
     from lunarlearn.core.tensor.utils import im2col, col2im
     X = ensure_tensor(X)
     kernel_size, s, dilation = map(_own_sequence, (kernel_size, s, dilation))
+    custom = backend.CUSTOM_KERNELS
     data = im2col(X.data, kernel_size, s, dilation, groups)
     column_shape = data.shape
     if split_groups > 1:
@@ -3303,7 +3304,8 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
         
         if split_groups > 1:
             grad_out = grad_out.reshape(column_shape)
-        dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
+        with backend.custom_kernels(custom):
+            dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
         X._accumulate_grad(dX)
 
     _record_backward(out, _backward, X)

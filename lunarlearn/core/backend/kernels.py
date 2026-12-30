@@ -168,3 +168,48 @@ def normalize_grad(grad, scale, x_hat, inv_std):
     avg, projection = cupy.empty_like(inv_std), cupy.empty_like(inv_std)
     _projection_kernel()(grad, scale, x_hat, grad.shape[-1], avg, projection, axis=-1, keepdims=True)
     return _normalize_grad_kernel()(grad, scale, x_hat, inv_std, avg, projection)
+
+
+def _window_usable(array, dimensions):
+    """Keep raw indexing limited to contiguous arrays and positive int32 dimensions."""
+    return (backend.CUSTOM_KERNELS and backend.device_of(array) == "gpu"
+            and array.flags.c_contiguous and array.dtype in (np.float16, np.float32, np.float64)
+            and all(0 < d <= 2**31 - 1 for d in dimensions))
+
+
+_WINDOW_ARGS = ("raw T src, int32 N, int32 C, int32 H, int32 W, int32 KH, int32 KW, "
+                "int32 OH, int32 OW, int32 SH, int32 SW, int32 DH, int32 DW")
+
+
+# Each thread owns one pixel (c, y, x, n). Invert the window coordinates
+# in offset order to reproduce slice addition without atomics or races.
+@cache
+def _col2im_kernel():
+    import cupy
+
+    return cupy.ElementwiseKernel(
+        _WINDOW_ARGS, "S total",
+        """
+        ptrdiff_t q = i;
+        int n = q % N; q /= N;
+        int x = q % W; q /= W;
+        int y = q % H;
+        int c = q / H;
+        S acc = 0;
+        for (int ki = 0; ki < KH; ++ki) {
+            int dy = y - ki * DH;
+            if (dy < 0 || dy % SH != 0) continue;
+            int h = dy / SH;
+            if (h >= OH) continue;
+            for (int kj = 0; kj < KW; ++kj) {
+                int dx = x - kj * DW;
+                if (dx < 0 || dx % SW != 0) continue;
+                int w = dx / SW;
+                if (w >= OW) continue;
+                ptrdiff_t row = ((ptrdiff_t)c * KH + ki) * KW + kj;
+                acc += (S)src[((row * OH + h) * OW + w) * N + n];
+            }
+        }
+        total = acc;
+        """, "lunar_col2im",
+    )
