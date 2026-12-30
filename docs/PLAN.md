@@ -749,7 +749,7 @@ Według publikacji modele poniżej 10 mln parametrów piszą na nich płynne i s
 - Wynik: strata walidacji i próbki z `generate` (top-p) dla kilku promptów z `Evaluation prompts.yaml` z tego samego repozytorium. Próg L3 ustal z właścicielem przed treningiem (np. 10 próbek, w których właściciel uznaje co najmniej 8 za spójne). W STATUS.md urządzenie, wersja kodu, czas i próbki.
 - Skrypt w stylu `examples/03_char_gpt.py`: argumenty `--device`, `--steps`, `--amp`, `--prompt`, `--max-stories`. Szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci. Dane dla strony: slot `transformer.story-samples` (docs/website/README.md §5), eksportuje go W8. Zadanie zapisuje próbki w STATUS.md, a sam JSON slotu tworzy W8.
 
-**F8.15 — punkt kontrolny F8** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, L3 nowych treningów (Faster R-CNN, TinyStories, kary GAN), pomiar kerneli na tym samym typie hosta co punkt odniesienia F8.7, rozpisanie F9.
+**F8.15 — punkt kontrolny F8** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, L3 nowych treningów (Faster R-CNN, TinyStories, kary GAN), pomiar kerneli na tym samym typie hosta co punkt odniesienia F8.7, przyczyna K-1012 (M3 po M2 w jednym procesie `benchmark.py` ok. 3× wolniejszy na GTX 1060, Z-312), rozpisanie F9.
 
 T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Wczytywanie gotowych wag jest od D-262 w szkicu F9. Jeśli F8.15 wybierze w nim T5, T5 według publikacji staje się zadaniem przed wczytaniem jego wag. Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
 
@@ -1376,7 +1376,7 @@ Oprócz punktów szablonu sprawdź:
 
 Weryfikacja na GTX 1060 (D-259). Sesja E jej nie robiła, więc zrób ją tutaj, bez poda:
 - `python scripts/check.py full --sequential` na końcu przeglądu.
-- A/B: jedna seria, 5 par osobnych procesów na przemian `benchmark.py --kernels off` i `on`, M2 i M3 bez AMP i z AMP, na wolnej karcie. Drugą serię zrób tylko, gdy przedziały kwartyli się nakładają albo krok zwalnia.
+- A/B: jedna seria, 5 par osobnych procesów na przemian `benchmark.py --kernels off` i `on`, M2 i M3 bez AMP i z AMP, na wolnej karcie. Każdy model i tryb AMP w osobnym procesie (`--models m2 --amp off` itd.), bo M3 liczony po M2 jest na GTX 1060 ok. 3× wolniejszy (K-1012, D-269). Drugą serię zrób tylko, gdy przedziały kwartyli się nakładają albo krok zwalnia.
   Tabelę dopisz do STATUS.md.
 - Krok wolniejszy o ponad 3% albo test, który pada tylko na GTX 1060: zapisz K i propozycję Z, nie naprawiaj.
 ```
@@ -1696,6 +1696,7 @@ Dodatkowo:
 - sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
 - sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002, K-1009, K-1010 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
+- lokalnie na GTX 1060: znajdź przyczynę K-1012 (M3 po M2 w jednym procesie `benchmark.py` ok. 3× wolniejszy, z kernelami i bez) i sprawdź, czy występuje też na RTX 4090. Poprawkę skryptu zaproponuj jako osobne S;
 - DDPM (K-999, Z-302), skryptem poza repo: trening z `test_eight_gaussians` na ziarnach 2026–2030, 42, 7 i 123, potem dla każdego modelu energia EMA i bieżących wag na co najmniej 8 wspólnych próbach szumu. Podaj rozrzut różnicy i zaproponuj właścicielowi, czy warunek `averaged <= current` zostaje. Testu nie zmieniaj;
 - sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
 - oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził, zwłaszcza w zadaniach [PLAN] F8.7 i F8.10;
@@ -1949,3 +1950,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | Szkic F9 przemianowany na „Nowe warstwy, ML i narzędzia” i rozszerzony o interpretowalność, VAE, wczytywanie gotowych wag (czytnik `safetensors`) i zapis dla TensorBoard z własnym formatem plików zdarzeń. HMM był już w szkicu. Prompt F8.15 rozpisuje te funkcje i ustala przed tym decyzje właściciela, a uwaga o T5 w F8 odsyła do F9. Nowa lista V2 po F10: RL i algorytmy genetyczne jako nowe pakiety, profilowanie i debugowanie, trening rozproszony, bez zadań. | Polecenie właściciela (D-262). Zadania F8 bez zmian zakresu. |
 | 2026-12-29 | F8.8-C: Z-308. F8.9 obejmuje też K-1007 (`rpn.eval()` w uczonym Faster R-CNN) i K-1008 (komentarz i docstring), jako pierwsze w kolejności i w osobnych commitach. Bez nowych zadań. | Właściciel przyjął Z-308 (D-266). F8.9 to najbliższe T+N bez poda i i tak uruchamia pełną kontrolę. |
 | 2026-12-30 | F8.9-C: Z-309. Nowe F8.9a (T+N, K-1009, K-1010) po F8.9 i przed F8.10 E, z opcjonalnym przeglądem F8.9a-C. | Właściciel przyjął Z-309 (D-267). F8.9 jest zamknięte, a żadne inne zadanie przed F8.10 E nie zmienia `checkpoint`. |
+| 2026-12-30 | F8.7-C kroku 4a: Z-311 i Z-312. Krok 5 planu F8.7 prowadzi grupy z jedną wartością wersją podstawową. Prompt F8.7-C mierzy każdy model i tryb AMP w osobnym procesie. F8.15 bada przyczynę K-1012. | Właściciel przyjął propozycje (D-269). |
