@@ -1,8 +1,10 @@
 """Reverse-mode differentiation with explicit inputs and outputs."""
 
+from contextlib import nullcontext
+
 from .backend import backend
 from .tensor.parameter import Parameter
-from .tensor.tensor import Tensor, _gradient_root
+from .tensor.tensor import Tensor, _gradient_mode, _gradient_root, _retain_graph
 
 
 def _sequence(values):
@@ -18,18 +20,23 @@ def _tensors(values, name):
     return tensors
 
 
-def _seed(output, value):
+def _seed(output, value, create_graph):
+    seed = value
     if isinstance(value, Tensor):
         value = value.data
     xp = backend.get_array_module(output.data, value)
     if value is None:
         if output.data.size != 1:
             raise RuntimeError(f"Specify grad_outputs for output shape {output.shape}.")
-        return xp.ones_like(output.data)
+        value = xp.ones_like(output.data)
     if value.shape != output.shape:
         raise RuntimeError(f"Expected grad_outputs shape {output.shape}, got {value.shape}.")
     if value.dtype.kind == "c":
         raise RuntimeError("Use real grad_outputs. Complex gradients are unsupported.")
+    if create_graph:
+        if isinstance(seed, Tensor):
+            return seed.to(dtype=output.dtype)
+        return Tensor(value, dtype=output.dtype, device=output.device)
     return value.astype(output.dtype, copy=False)
 
 
@@ -50,25 +57,30 @@ def grad(outputs, inputs, grad_outputs=None, retain_graph=None, create_graph=Fal
 
     Raises:
         TypeError: If outputs or inputs are empty or contain invalid objects.
+        ValueError: If create_graph=True but retain_graph=False.
+        NotImplementedError: If a selected operation has no differentiable backward.
         RuntimeError: For invalid seeds, untracked tensors, complex or released paths
             or unused inputs unless allowed.
     """
-    if create_graph:
-        raise NotImplementedError("Differentiable gradients are not available yet.")
+    retain_graph = _retain_graph(retain_graph, create_graph)
     outputs = _tensors(outputs, "outputs")
     inputs = _tensors(inputs, "inputs")
     values = (None,) * len(outputs) if grad_outputs is None else _sequence(grad_outputs)
     if len(values) != len(outputs):
         raise RuntimeError(f"Expected {len(outputs)} grad_outputs, got {len(values)}.")
-    seeds = [_seed(t, v) for t, v in zip(outputs, values, strict=True)]
-    root, seed = outputs[0], seeds[0]
-    if len(outputs) > 1:
-        root = _gradient_root(outputs, tuple(enumerate(seeds)))
-        seed = root.data
-    try:
-        gradients = root._backpropagate(seed, inputs=set(inputs), allow_unused=allow_unused)
-        return tuple(Tensor(gradients[t], dtype=t.dtype, device=t.device) if t in gradients else None
-                     for t in inputs)
-    finally:
-        if not retain_graph:
-            root._release_graph()
+    with _gradient_mode() if create_graph else nullcontext():
+        seeds = [_seed(t, v, create_graph) for t, v in zip(outputs, values, strict=True)]
+        root, seed = outputs[0], seeds[0]
+        if len(outputs) > 1:
+            root = _gradient_root(outputs, tuple(enumerate(seeds)), create_graph)
+            seed = root if create_graph else root.data
+        try:
+            gradients = root._backpropagate(seed, inputs=set(inputs), allow_unused=allow_unused,
+                                            create_graph=create_graph)
+            if create_graph:
+                return tuple(gradients.get(t) for t in inputs)
+            return tuple(Tensor(gradients[t], dtype=t.dtype, device=t.device) if t in gradients else None
+                         for t in inputs)
+        finally:
+            if not retain_graph:
+                root._release_graph()

@@ -1,5 +1,6 @@
 import sys
 import weakref
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 import numpy as np
@@ -145,7 +146,24 @@ def _record_checkpoint_inputs(out, *parents):
     out._checkpoint_inputs = tuple(dict.fromkeys(inputs))
 
 
-def _gradient_root(outputs, gradients):
+@contextmanager
+def _gradient_mode():
+    """Record the derivative itself, without replaying forward hooks or AMP casts."""
+    from lunarlearn.amp.amp import _suspend_casting
+
+    with backend.enabled_grad(), ops._suppress_activation_hooks(), _suspend_casting():
+        yield
+
+
+def _retain_graph(retain_graph, create_graph):
+    if retain_graph is None:
+        return create_graph
+    if create_graph and not retain_graph:
+        raise ValueError("create_graph=True uses the forward graph. Set retain_graph=True.")
+    return retain_graph
+
+
+def _gradient_root(outputs, gradients, create_graph=False):
     """Distribute indexed seeds in one pass so shared nodes run their hooks once."""
     root = Tensor(1.0, device=outputs[0].device)
     root.requires_grad = True
@@ -157,6 +175,9 @@ def _gradient_root(outputs, gradients):
             outputs[i]._accumulate_grad(grad)
 
     root._backward = distribute
+    if create_graph:
+        root._tensor_rules = lambda g, y, needed: [(outputs[i], seed) for i, seed in gradients
+                                                  if outputs[i] in needed]
     return root
 
 
@@ -198,6 +219,8 @@ class Tensor(Stateful):
     # ======================================================
     # Core initialization
     # ======================================================
+    _tensor_rules = None
+
     def __init__(self, data, requires_grad=False, dtype=None, device=None):
         if isinstance(data, Tensor):
             device = data.device if device is None else device
@@ -645,6 +668,7 @@ class Tensor(Stateful):
 
             out._backward = _backward
             out._prev = (self,)
+            out._tensor_rules = (out._prev, (lambda g, y: g.to(self.device),))
         elif differentiable:
             _record_checkpoint_inputs(out, self)
         return out
@@ -937,6 +961,30 @@ class Tensor(Stateful):
             for p, saved_grad in zip(parents, saved, strict=True):
                 p.grad = saved_grad
 
+    def _parent_grad_tensors(self, grad, needed):
+        """Apply differentiable chain rules only on paths to the requested inputs."""
+        if not self._prev:
+            return ()
+        rules = self._tensor_rules
+        if rules is None:
+            raise NotImplementedError(
+                f"No differentiable backward for {self.grad_fn}. Remove it from the path "
+                "to the requested inputs or use create_graph=False."
+            )
+        if callable(rules):
+            return rules(grad, self, needed)
+        parents, functions = rules
+        # Bind the converted operands only for a differentiable pass. Ordinary
+        # training avoids allocating one closure per elementwise operand.
+        if callable(functions):
+            functions = functions(*parents)
+        contributions = []
+        for parent, rule in zip(parents, functions, strict=True):
+            if parent.requires_grad and (needed is None or parent in needed):
+                contribution = rule(grad, self)
+                contributions.append((parent, contribution.to(dtype=parent.dtype)))
+        return contributions
+
     def backward(self, grad=None, retain_graph=False):
         """
         Backpropagate gradients through the computation graph.
@@ -1008,12 +1056,13 @@ class Tensor(Stateful):
     def _unlink(self):
         """Drop the parents and the backward rule of this tensor."""
         self._prev = ()
+        self._tensor_rules = None
         self._backward = lambda grad_out: None
         # Without its parents the tensor would look like the start of a graph,
         # and another pass would silently stop here.
         self._graph_released = True
 
-    def _backpropagate(self, grad, stop_at=(), inputs=None, allow_unused=False):
+    def _backpropagate(self, grad, stop_at=(), inputs=None, allow_unused=False, create_graph=False):
         """Propagate gradients and return contributions at the given graph boundary."""
         order = self._topological_order(grad_only=True, stop_at=stop_at)
         # A released node can hide a path to an input, even with allow_unused.
@@ -1041,7 +1090,7 @@ class Tensor(Stateful):
             )
         # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
         # which were already propagated.
-        pass_grads = {self: grad.astype(self.dtype, copy=False)}
+        pass_grads = {self: grad if create_graph else grad.astype(self.dtype, copy=False)}
 
         for t in reversed(order):
             if t in stop_at:
@@ -1051,13 +1100,16 @@ class Tensor(Stateful):
             if grad is None:
                 continue
 
-            if t._grad_hooks:
+            if t._grad_hooks and not create_graph:
                 grad = grad.copy()  # a hook may modify it in place
             for hook in t._grad_hooks:
                 new_grad = hook(grad)
                 if new_grad is None:
                     continue
-                if np.iscomplexobj(new_grad):
+                if create_graph and not isinstance(new_grad, Tensor):
+                    raise TypeError("With create_graph=True a gradient hook must return a Tensor or None.")
+                array = new_grad.data if create_graph else new_grad
+                if np.iscomplexobj(array):
                     # A leaf would store it, and a cast further on would drop the imaginary part
                     raise RuntimeError(
                         "A gradient hook returned a complex array. Gradients of real tensors must be real."
@@ -1074,7 +1126,8 @@ class Tensor(Stateful):
                 xp = backend.get_array_module(t.data)
                 t.grad = xp.array(grad if t.grad is None else t.grad + grad)
 
-            for p, contribution in t._parent_grads(grad):
+            parents = t._parent_grad_tensors(grad, needed) if create_graph else t._parent_grads(grad)
+            for p, contribution in parents:
                 if needed is not None and p not in needed:
                     continue
                 pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution

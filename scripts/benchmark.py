@@ -736,10 +736,10 @@ class StepProfiler:
         original_record = ops_module._record_backward
         profiler = self
 
-        def record_backward(out, backward, *parents):
+        def record_backward(out, backward, *parents, rules=None):
             if profiler.active and profiler.stack and profiler.stack[-1][0] in inherit:
                 backward = profiler.wrap(backward, profiler.stack[-1][0])
-            return original_record(out, backward, *parents)
+            return original_record(out, backward, *parents, rules=rules)
 
         ops_module._record_backward = record_backward
         self._restore.append((ops_module, "_record_backward", original_record))

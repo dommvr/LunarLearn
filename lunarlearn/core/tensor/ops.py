@@ -279,12 +279,16 @@ def _parents(*tensors):
     """
     return tuple(dict.fromkeys(tensors))
 
-def _record_backward(out, backward, *parents):
+def _record_backward(out, backward, *parents, rules=None):
     """Attach the backward rule or carry external checkpoint inputs forward."""
     out._inherit_grad(*parents)
     if out.requires_grad:
         out._backward = backward
         out._prev = _parents(*parents)
+        # Array rules accumulate repeated operands themselves. Tensor rules
+        # need one entry per occurrence, e.g. both factors in x * x.
+        if rules is not None:
+            out._tensor_rules = (parents, rules)
     else:
         _record_checkpoint_inputs(out, *parents)
 
@@ -568,7 +572,7 @@ def unary_op(a: Tensor, op, grad_fn, name):
     """
     return _unary_op(a, op, grad_fn, name, copy_result=True)
 
-def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=True, copy_result=False):
+def _unary_op(a, op, grad_fn, name, *, rules=None, promote_integral=False, preserve_dtype=True, copy_result=False):
     """Apply a unary operation, optionally promoting integer and boolean inputs.
 
     Transcendental functions need a floating dtype for the calculation and result.
@@ -597,7 +601,7 @@ def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=Tr
             (grad_a,) = grad_a
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=rules)
     return _apply_activation_hooks(out, a)
 
 def _exp_impl(a: Tensor) -> Tensor:
@@ -607,6 +611,7 @@ def _exp_impl(a: Tensor) -> Tensor:
         op=xp.exp,
         grad_fn=lambda grad_out, a_data: grad_out * xp.exp(a_data),
         name="exp",
+        rules=lambda a: (lambda g, y: g * y,),
         promote_integral=True,
     )
 
@@ -629,6 +634,7 @@ def _log_impl(a: Tensor) -> Tensor:
         op=xp.log,
         grad_fn=lambda grad_out, a_data: grad_out / a_data,
         name="log",
+        rules=lambda a: (lambda g, y: g / a,),
         promote_integral=True,
     )
 
@@ -652,6 +658,7 @@ def _sin_impl(a: Tensor) -> Tensor:
         # d sin(x)/dx = cos(x)
         grad_fn=lambda grad_out, a_data: grad_out * xp.cos(a_data),
         name="sin",
+        rules=lambda a: (lambda g, y: g * cos(a),),
         promote_integral=True,
     )
 
@@ -681,6 +688,7 @@ def _cos_impl(a: Tensor) -> Tensor:
         # d cos(x)/dx = -sin(x)
         grad_fn=lambda grad_out, a_data: -grad_out * xp.sin(a_data),
         name="cos",
+        rules=lambda a: (lambda g, y: -g * sin(a),),
         promote_integral=True,
     )
 
@@ -709,6 +717,7 @@ def _sqrt_impl(a: Tensor) -> Tensor:
         op=xp.sqrt,
         grad_fn=lambda grad_out, a_data: grad_out / (2 * xp.sqrt(a_data)),
         name="sqrt",
+        rules=lambda a: (lambda g, y: g / (2 * y),),
         promote_integral=True,
     )
 
@@ -731,6 +740,7 @@ def _abs_impl(a: Tensor) -> Tensor:
         op=xp.abs,
         grad_fn=lambda grad_out, a_data: (grad_out * xp.sign(a_data),),
         name="abs",
+        rules=lambda a: (lambda g, y: g * xp.sign(a.data),),
         preserve_dtype=False,
     )
 
@@ -751,7 +761,8 @@ def _neg_impl(a: Tensor) -> Tensor:
         a,
         op=lambda x: -x,
         grad_fn=lambda grad_out, a_data: (-grad_out,),
-        name="neg"
+        name="neg",
+        rules=lambda a: (lambda g, y: -g,),
     )
 
 def neg(a: Tensor) -> Tensor:
@@ -913,7 +924,15 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
         grad_a = xp.where(inside, grad_out, 0)
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        inside = xp.ones_like(values, dtype=bool)
+        if a_min is not None:
+            inside = inside & (values > a_min)
+        if a_max is not None:
+            inside = inside & (values < a_max)
+        return _sum_to(where(inside, g, 0), a.shape)
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def clip(a: Tensor, a_min, a_max) -> Tensor:
@@ -954,6 +973,7 @@ def _erf_impl(a: Tensor) -> Tensor:
         op=lambda data: _error_function(data, math.erf),
         grad_fn=_erf_grad,
         name="erf",
+        rules=lambda a: (lambda g, y: g * (2 / math.sqrt(math.pi)) * exp(-a * a),),
         promote_integral=True,
     )
 
@@ -979,6 +999,7 @@ def _erfc_impl(a: Tensor) -> Tensor:
         op=lambda data: _error_function(data, math.erfc),
         grad_fn=lambda grad_out, data: -_erf_grad(grad_out, data),
         name="erfc",
+        rules=lambda a: (lambda g, y: -g * (2 / math.sqrt(math.pi)) * exp(-a * a),),
         promote_integral=True,
     )
 
@@ -1016,7 +1037,17 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     """
     return _elementwise_op(a, b, op, grad_fn, name, copy_result=True)
 
-def _elementwise_op(a, b, op, grad_fn, name, *, copy_result=False):
+def _sum_to(g, shape):
+    """Undo broadcasting with differentiable reductions."""
+    while g.ndim > len(shape):
+        g = g.sum(axis=0)
+    for axis, size in enumerate(shape):
+        if size == 1 and g.shape[axis] != 1:
+            g = g.sum(axis=axis, keepdims=True)
+    return g
+
+
+def _elementwise_op(a, b, op, grad_fn, name, *, rules=None, copy_result=False):
     """Apply a binary operation. Set `copy_result` if it may return an input or a view of one."""
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
@@ -1044,7 +1075,7 @@ def _elementwise_op(a, b, op, grad_fn, name, *, copy_result=False):
         if b.requires_grad:
             b._accumulate_grad(unbroadcast(grad_b, b.shape))
 
-    _record_backward(out, _backward, a, b)
+    _record_backward(out, _backward, a, b, rules=rules)
     return _apply_activation_hooks(out, a, b)
 
 def _add_impl(a: Tensor, b: Tensor) -> Tensor:
@@ -1054,7 +1085,9 @@ def _add_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.add,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out, 
                                                   grad_out),
-                                                  name="add"
+        name="add",
+        rules=lambda a, b: (lambda g, y: _sum_to(g, a.shape),
+                            lambda g, y: _sum_to(g, b.shape)),
     )
 
 def add(a: Tensor, b: Tensor) -> Tensor:
@@ -1077,7 +1110,9 @@ def _subtract_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.subtract,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out, 
                                                   -grad_out),
-                                                  name="subtract"
+        name="subtract",
+        rules=lambda a, b: (lambda g, y: _sum_to(g, a.shape),
+                            lambda g, y: _sum_to(-g, b.shape)),
     )
 
 def subtract(a: Tensor, b: Tensor) -> Tensor:
@@ -1100,7 +1135,9 @@ def _multiply_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.multiply,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out * b_data, 
                                                   grad_out * a_data),
-                                                  name="multiply"
+        name="multiply",
+        rules=lambda a, b: (lambda g, y: _sum_to(g * b, a.shape),
+                            lambda g, y: _sum_to(g * a, b.shape)),
     )
 
 def multiply(a: Tensor, b: Tensor) -> Tensor:
@@ -1128,7 +1165,9 @@ def _divide_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.divide,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out / b_data, 
                                                   -grad_out * a_data / (b_data**2)),
-                                                  name="divide"
+        name="divide",
+        rules=lambda a, b: (lambda g, y: _sum_to(g / b, a.shape),
+                            lambda g, y: _sum_to(-g * y / b, b.shape)),
     )
 
 def divide(a: Tensor, b: Tensor) -> Tensor:
@@ -1160,6 +1199,20 @@ def _power_grads(grad_out, a_data, b_data, grad_exponent):
     grad_b = xp.where(zero, 0, grad_out * a_data ** b_data * xp.log(xp.where(zero, 1, a_data)))
     return grad_a, grad_b
 
+def _power_rules(a, b):
+    def base(g, y):
+        # Mask the exponent before raising zero to a negative power.
+        zero = b.data == 0
+        exponent = where(zero, 0, b - 1)
+        return _sum_to(where(zero, 0, g * b * a ** exponent), a.shape)
+
+    def exponent(g, y):
+        zero = (a.data == 0) & (b.data >= 0)
+        return _sum_to(where(zero, 0, g * y * log(where(zero, 1, a))), b.shape)
+
+    return base, exponent
+
+
 def _power_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
@@ -1179,7 +1232,8 @@ def _power_impl(a: Tensor, b: Tensor) -> Tensor:
         a, b,
         op=op,
         grad_fn=lambda grad, base, exponent: _power_grads(grad, base, exponent, b.requires_grad),
-        name="power"
+        name="power",
+        rules=_power_rules,
     )
 
 def power(a: Tensor, b: Tensor) -> Tensor:
@@ -1210,6 +1264,11 @@ def _extremum_grads(grad_out, tie, a_loses, b_loses):
     shared = xp.where(tie, grad_out / 2, grad_out)
     return xp.where(a_loses, 0, shared), xp.where(b_loses, 0, shared)
 
+def _extremum_rule(g, a, b, loses):
+    shared = where(a.data == b.data, g / 2, g)
+    return _sum_to(where(loses, 0, shared), a.shape)
+
+
 def _maximum_impl(a: Tensor, b: Tensor) -> Tensor:
     xp = _array_module(a, b)
     return _elementwise_op(
@@ -1218,7 +1277,9 @@ def _maximum_impl(a: Tensor, b: Tensor) -> Tensor:
         grad_fn=lambda grad_out, a_data, b_data: _extremum_grads(
             grad_out, a_data == b_data, a_data < b_data, a_data > b_data
         ),
-        name="maximum"
+        name="maximum",
+        rules=lambda a, b: (lambda g, y: _extremum_rule(g, a, b, a.data < b.data),
+                            lambda g, y: _extremum_rule(g, b, a, b.data < a.data)),
     )
 
 def maximum(a: Tensor, b: Tensor) -> Tensor:
@@ -1246,7 +1307,9 @@ def _minimum_impl(a: Tensor, b: Tensor) -> Tensor:
         grad_fn=lambda grad_out, a_data, b_data: _extremum_grads(
             grad_out, a_data == b_data, a_data > b_data, a_data < b_data
         ),
-        name="minimum"
+        name="minimum",
+        rules=lambda a, b: (lambda g, y: _extremum_rule(g, a, b, a.data > b.data),
+                            lambda g, y: _extremum_rule(g, b, a, b.data > a.data)),
     )
 
 def minimum(a: Tensor, b: Tensor) -> Tensor:
@@ -1294,7 +1357,10 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
             grad_b = xp.where(mask, 0, grad_out)
             b._accumulate_grad(unbroadcast(grad_b, b.shape))
 
-    _record_backward(out, _backward, a, b)
+    _record_backward(out, _backward, a, b, rules=(
+        lambda g, y: _sum_to(where(mask, g, 0), a.shape),
+        lambda g, y: _sum_to(where(mask, 0, g), b.shape),
+    ))
     return _apply_activation_hooks(out, a, b)
 
 def where(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
