@@ -5,6 +5,38 @@ from lunarlearn.core.backend import kernels
 from lunarlearn.core.tensor.utils import ensure_tensor, promote_dtype, unbroadcast
 
 
+def _normalization_rules(z, w, b, axis, epsilon, dtype, fixed=None):
+    """Rebuild the statistics on tensors only when differentiating the gradient."""
+    z = z.to(dtype=dtype)
+    if fixed is None:
+        # RMSNorm omits centering and the bias.
+        centered = z if b is None else z - ops.mean(z, axis=axis, keepdims=True)
+        variance = ops.mean(centered * centered, axis=axis, keepdims=True)
+        inv = 1 / ops.sqrt(variance + epsilon)
+        x_hat = centered * inv
+    else:
+        # Evaluation is affine. Use the saved value and its slope, so a later
+        # update of the running mean cannot change the mixed derivative dW/dz.
+        value, inv = fixed
+        x_hat = (z - z.detach()) * inv + value
+
+    def input_grad(grad, out):
+        g = grad * w
+        if fixed is None:
+            projection = ops.mean(g * x_hat, axis=axis, keepdims=True)
+            if b is not None:
+                g = g - ops.mean(g, axis=axis, keepdims=True)
+            g = g - x_hat * projection
+        return g * inv
+
+    def scale_grad(grad, out):
+        return ops._sum_to(grad * x_hat, w.shape)
+
+    if b is None:
+        return input_grad, scale_grad
+    return input_grad, scale_grad, lambda grad, out: ops._sum_to(grad, b.shape)
+
+
 def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="normalize"):
     """
     Compute W * (Z - mean) / sqrt(var + epsilon) + b as one graph node.
@@ -86,7 +118,11 @@ def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="no
         if b.requires_grad:
             b._accumulate_grad(unbroadcast(grad_out, b.shape))
 
-    ops._record_backward(out, _backward, Z, W, b)
+    fixed = None if from_input else (x_hat, inv_std)
+    eps = ops._own_coefficient(epsilon)
+    ops._record_backward(out, _backward, Z, W, b, rules=(
+        lambda z, w, bias: _normalization_rules(z, w, bias, axis, eps, dtype, fixed)
+    ))
     return ops._apply_activation_hooks(out, Z, W, b), mean, var
 
 
@@ -135,5 +171,8 @@ def _rms_normalize(Z, W, epsilon, axis):
         if W.requires_grad:
             W._accumulate_grad(unbroadcast(grad_out * x_hat, W.shape))
 
-    ops._record_backward(out, _backward, Z, W)
+    eps = ops._own_coefficient(epsilon)
+    ops._record_backward(out, _backward, Z, W, rules=(
+        lambda z, w: _normalization_rules(z, w, None, axis, eps, dtype)
+    ))
     return ops._apply_activation_hooks(out, Z, W)
