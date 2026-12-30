@@ -30,6 +30,12 @@ def test_multiple_outputs_and_intermediate_inputs(lunar, ops_backend):
     assert h.grad is w.grad is u.grad is y.grad is None
 
 
+def test_python_scalar_seed(lunar, ops_backend):
+    x = lunar.Tensor(1., requires_grad=True)
+    with pytest.raises(TypeError, match="grad_outputs.*array.*Tensor.*float"):
+        lunar.autograd.grad(x * x, x, grad_outputs=1.0)
+
+
 def test_unused_and_retain_graph(lunar, ops_backend):
     x = lunar.Parameter([2.])
     z = lunar.Tensor([1.], requires_grad=True)

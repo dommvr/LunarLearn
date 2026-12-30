@@ -320,13 +320,16 @@ def _linear_rule(g, output, forward):
     backward, name = output._backward, output.grad_fn
 
     def adjoint(grad):
-        saved = parent.grad
+        # L.T acts on the seed, even if the original input has since been frozen.
+        saved, tracked = parent.grad, parent.requires_grad
         try:
+            parent.requires_grad = True
             parent.grad = None
             backward(grad)
             return parent.grad
         finally:
             parent.grad = saved
+            parent.requires_grad = tracked
 
     return _linear_node(g, adjoint, forward, name)
 

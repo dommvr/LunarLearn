@@ -24,6 +24,8 @@ def _seed(output, value, create_graph):
     seed = value
     if isinstance(value, Tensor):
         value = value.data
+    elif value is not None and not backend.is_array(value):
+        raise TypeError(f"Each grad_outputs entry must be an array, Tensor or None, got {type(value).__name__}.")
     xp = backend.get_array_module(output.data, value)
     if value is None:
         if output.data.size != 1:
@@ -56,7 +58,7 @@ def grad(outputs, inputs, grad_outputs=None, retain_graph=None, create_graph=Fal
         tuple: One gradient tensor of matching shape per input, or None for unused inputs.
 
     Raises:
-        TypeError: If outputs or inputs are empty or contain invalid objects.
+        TypeError: For empty inputs or outputs, invalid objects or non-array scalar seeds.
         ValueError: If create_graph=True but retain_graph=False.
         NotImplementedError: If a selected operation has no differentiable backward.
         RuntimeError: For invalid seeds, untracked tensors, complex or released paths

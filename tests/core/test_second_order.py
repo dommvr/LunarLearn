@@ -180,6 +180,23 @@ def test_zero_norm_rule(lunar, ops_backend):
     assert lunar.autograd.grad(dx.sum(), seed)[0].item() == 0
 
 
+def test_cumsum_after_freezing_parent(lunar, ops_backend):
+    x, u, v = (lunar.Tensor(row, requires_grad=True) for row in
+               ([1., 3., 2.], [-1., 2., 4.], [3., 0., -1.]))
+    tx, tu, tv = (to_torch(t, requires_grad=True) for t in (x, u, v))
+    dx, = lunar.autograd.grad(lunar.ops.cumsum(x, axis=0), x, u, create_graph=True)
+    tdx, = torch.autograd.grad(tx.cumsum(0), tx, tu, create_graph=True)
+    x.requires_grad = False
+    tx.requires_grad_(False)
+    x.grad = saved = ops_backend.xp.ones_like(x.data)
+    du, = lunar.autograd.grad(dx, u, v, create_graph=True)
+    tdu, = torch.autograd.grad(tdx, tu, tv, create_graph=True)
+    dv, = lunar.autograd.grad(du, v, u, create_graph=True)
+    tdv, = torch.autograd.grad(tdu, tv, tu)
+    assert_close_torch(dv, tdv)
+    assert x.grad is saved and not x.requires_grad
+
+
 def test_linear_adjoint_alternates_and_owns_storage(lunar, ops_backend):
     x = lunar.Tensor([[1., 2.], [3., 4.]], requires_grad=True)
     u = lunar.Tensor([2., 3.], requires_grad=True)
