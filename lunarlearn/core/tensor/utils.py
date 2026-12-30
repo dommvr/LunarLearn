@@ -397,6 +397,28 @@ def _checkpoint_gradients(outputs, gradients, boundary):
     return root._backpropagate(root.data, stop_at=boundary)
 
 
+def _result_has_inputs(result, scope):
+    """Look for differentiable dependencies even in shared or cyclic containers."""
+    pending = [result]
+    seen = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, Tensor):
+            if _external_inputs(value, scope):
+                return True
+        elif isinstance(value, (tuple, list, dict)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
+    return False
+
+
+def _check_constant_result(out, scope, args, kwargs, has_penalties):
+    """A non-Tensor cannot carry the backward node for the segment or its penalties."""
+    if (has_penalties or any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values()))
+            or _result_has_inputs(out, scope)):
+        raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
+
+
 def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     """
     Compute `fn(*args, **kwargs)` and recompute its intermediates during backward.
@@ -444,10 +466,13 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     Returns:
         Tensor: Result with the same shape and dtype as the function output. Bool and
-            integer results are detached.
+            integer results are detached. Other constant results pass through unchanged.
 
     Raises:
-        TypeError: If the function returns a non-Tensor during differentiation.
+        TypeError: If the result is not a single Tensor and an argument requires
+            gradients, a returned tensor (including in nested tuples, lists or
+            dictionaries) depends on external differentiable tensors, or the
+            segment collected activity penalties. Explicit no_grad() bypasses this check.
         RuntimeError: During backward, if recomputation uses different differentiable inputs,
             changes the output shape or activity penalties, finds a complex intermediate
             or makes different draws from CuPy's generator.
@@ -457,8 +482,18 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
         # The forward pass of an outer checkpoint collects the inputs of this segment itself,
         # even under enabled_grad(), where its earlier results have inputs but no graph.
         start = len(outer.penalties)
+        input_start = len(outer.nested_inputs)
         out = fn(*args, **kwargs)
-        if (len(outer.penalties) > start and isinstance(out, Tensor) and out.dtype.kind in "fc"
+        if not isinstance(out, Tensor):
+            if backend.is_grad_enabled() or backend._CHECKPOINT_NO_GRAD:
+                # The caller may catch TypeError and continue the outer segment.
+                has_penalties = len(outer.penalties) > start
+                if has_penalties:
+                    del outer.penalties[start:]
+                    del outer.nested_inputs[input_start:]
+                _check_constant_result(out, outer, args, kwargs, has_penalties)
+            return out
+        if (len(outer.penalties) > start and out.dtype.kind in "fc"
                 and any(_external_inputs(p, outer) for _, p in outer.penalties[start:])):
             # On replay the inner output and its penalties share one node. Even
             # if the caller discards the output, a penalty reaches all its parents.
@@ -476,14 +511,14 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     # During outer replay, an inner checkpoint sees only the remaining calls.
     # Its scalar outputs join the outer replay graph, never the public queue.
     expected = None if outer is None else outer.penalty_layers[len(outer.penalties):]
+    forward_scope = _CheckpointScope(recomputing=False)
     with backend._grad_mode(False, by_checkpoint=True), recording as recorded_rng:
         out, inputs, penalties, dependencies = _checkpoint_forward(
-            _CheckpointScope(recomputing=False), fn, args, kwargs, expected
+            forward_scope, fn, args, kwargs, expected
         )
 
     if not isinstance(out, Tensor):
-        if any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values())):
-            raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
+        _check_constant_result(out, forward_scope, args, kwargs, bool(penalties))
         return out
 
     penalty_layers = tuple(layer for layer, _ in penalties)

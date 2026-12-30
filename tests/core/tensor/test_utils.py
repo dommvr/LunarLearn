@@ -676,7 +676,6 @@ def test_checkpoint_multiple_penalties(lunar, ops_backend, nested):
 
 @pytest.mark.parametrize("kind", ["RNN", "LSTM", "GRU"])
 @pytest.mark.parametrize("penalized", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-1009")
 def test_checkpoint_rejects_recurrent_state(lunar, ops_backend, kind, penalized):
     from lunarlearn.core.tensor import checkpoint
     from lunarlearn.nn import layers
@@ -718,7 +717,6 @@ def test_checkpoint_constant_state(lunar, ops_backend, mode):
     assert layer.pop_activity_penalties() == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-1009")
 def test_checkpoint_rejects_penalty_alone(lunar, ops_backend):
     from lunarlearn.core.tensor import checkpoint
     from lunarlearn.nn.layers import Dense
@@ -738,7 +736,6 @@ def test_checkpoint_rejects_penalty_alone(lunar, ops_backend):
     assert layer.pop_activity_penalties() == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-1009")
 def test_checkpoint_block_rejects_nested_result(lunar, ops_backend):
     from lunarlearn.nn.layers import CheckpointBlock
 
@@ -748,7 +745,6 @@ def test_checkpoint_block_rejects_nested_result(lunar, ops_backend):
         block(lunar.Tensor(1.))
 
 
-@pytest.mark.xfail(strict=True, reason="K-1009")
 def test_checkpoint_rejects_inner_tuple(lunar, ops_backend):
     from lunarlearn.core.tensor import checkpoint
 
