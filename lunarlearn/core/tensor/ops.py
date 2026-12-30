@@ -3900,6 +3900,7 @@ def _relu_impl(a: Tensor) -> Tensor:
         op=lambda data: xp.maximum(data, 0),
         grad_fn=lambda grad_out, data: xp.where(data > 0, grad_out, 0),
         name="relu",
+        rules=lambda a: (lambda g, y: where(a.data > 0, g, 0),),
     )
 
 def relu(a: Tensor) -> Tensor:
@@ -3927,6 +3928,7 @@ def _elu_impl(a: Tensor, alpha: float = 1.0) -> Tensor:
             data > 0, 1, alpha * xp.exp(xp.minimum(data, 0))
         ),
         name="elu",
+        rules=lambda a: (lambda g, y: g * where(a.data > 0, 1, exp(where(a.data > 0, 0, a)) * alpha),),
         promote_integral=True,
     )
 
@@ -3983,7 +3985,7 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
         grad_input = grad_out * (z / denominator**2)
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(lambda g, y: g * y * sigmoid(-a),))
     return _apply_activation_hooks(out, a)
 
 def sigmoid(a: Tensor) -> Tensor:
@@ -4025,7 +4027,9 @@ def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
         grad_input = out_data * (grad_out - xp.sum(grad_out * out_data, axis=axis, keepdims=True))
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: y * (g - sum(g * y, axis=axis, keepdims=True)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def softmax(a: Tensor, axis=-1) -> Tensor:
@@ -4079,7 +4083,17 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
             grad_input = grad_input - ties * (peak_grad / _count_ties(ties, axis, peak_grad.dtype))
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        result = g - exp(y) * sum(g, axis=axis, keepdims=True)
+        if epsilon:
+            # The maximum has a constant local mask, but its contribution
+            # depends on both y and g when the probabilities sum to less than one.
+            ties = values == peak
+            shared = sum(result, axis=axis, keepdims=True) / _count_ties(ties, axis, result.dtype)
+            result = result - shared * ties
+        return result
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
@@ -4125,7 +4139,7 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
         grad_input = xp.exp(-xp.logaddexp(0, a.data)) * grad_out
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(lambda g, y: g * sigmoid(-a),))
     return _apply_activation_hooks(out, a)
 
 def log_sigmoid(a: Tensor) -> Tensor:
@@ -4231,6 +4245,8 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor, ignore_index=None, label_s
         uniform = values.mean(axis=1, keepdims=True)
         data = (1 - label_smoothing) * data - label_smoothing * uniform
     if ignore_index is None:
+        # No mask or explicit denominator is needed by the unmasked backward.
+        kept = count = None
         loss = data.mean()
     else:
         # float16 cannot count above 65504, so sum and count in the master dtype under AMP.
@@ -4262,7 +4278,13 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor, ignore_index=None, label_s
             grad = grad * kept / xp.maximum(count, 1)
         log_probs._accumulate_grad(grad)
 
-    _record_backward(out, _backward, log_probs)
+    def rule(g, y):
+        # NLL is linear in log probabilities. A unit seed gives the constant
+        # weights, including smoothing, ignored positions and the reduction.
+        (_, weights), = y._parent_grads(xp.ones_like(y.data))
+        return g * weights
+
+    _record_backward(out, _backward, log_probs, rules=(rule,))
     return _apply_activation_hooks(out, log_probs, target)
 
 def nll_loss(log_probs: Tensor, target: Tensor, ignore_index: int | None = None) -> Tensor:
@@ -4584,6 +4606,17 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
         ratio = xp.where(q == 0, 1, data / xp.where(q == 0, 1, q))
         return grad_out * q ** gamma * (1 + gamma * ratio * xp.exp(-data))
 
+    def rule(g, y):
+        # Compute q accurately even for tiny losses. Its derivative exp(-bce)
+        # stays connected to the logits through the original BCE tensor.
+        q = _unary_op(
+            bce, lambda x: -xp.expm1(-x), lambda grad, x: grad * xp.exp(-x),
+            "focal_factor", rules=lambda x: (lambda grad, out: grad * exp(-x),),
+        )
+        zero = q.data == 0
+        ratio = where(zero, 1, bce / where(zero, 1, q))
+        return g * q ** gamma * (1 + ratio * gamma * exp(-bce))
+
     with _suppress_activation_hooks():
         bce = _binary_cross_entropy_logits_elements(a, target)
         modulated = _unary_op(
@@ -4591,6 +4624,7 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
             op=modulate,
             grad_fn=grad_modulate,
             name="focal_modulation",
+            rules=(rule,),
         )
         out = mean(alpha * modulated)
     out.grad_fn = "focal_loss"

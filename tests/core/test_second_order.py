@@ -8,19 +8,18 @@ import numpy as np
 import pytest
 import torch
 
-from tests.core import test_ops_a, test_ops_b, test_ops_c
+from lunarlearn.nn.activations import ACTIVATIONS, get_activation
+from tests.core import test_ops_a, test_ops_b, test_ops_c, test_ops_d
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.core.tensor.test_graph_release import without_gc as without_gc
 from tests.helpers import assert_close_torch, check_grad, to_torch
+from tests.nn.activations.test_activations import _REFERENCES, _VALUES
 
 UNSUPPORTED = {"unary_op", "elementwise_op", "renorm", "scatter", "inv", "det", "svd", "solve", "einsum"}
 PENDING = {
     "im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather", "avg_pool2d",
-    "upsample", "dispatch_amp", "relu", "sigmoid", "softmax", "log_softmax", "log_sigmoid", "elu",
-    "mean_absolute_error", "mean_squared_error", "nll_loss", "cross_entropy", "binary_cross_entropy",
-    "binary_cross_entropy_with_logits", "dice", "binary_cross_entropy_dice", "cosine_similarity",
-    "focal", "huber", "kl_divergence", "triplet", "bbox_iou", "iou_loss", "dropout",
+    "upsample",
 }
 
 
@@ -40,6 +39,9 @@ def _cases():
                 "transpose": {"permutation"},
                 "split": {"overlapping"},
                 "slice": {"repeated-indices"},
+                "softmax": {"first-axis"},
+                "log_softmax": {"epsilon", "negative-axis"},
+                "focal": {"broadcast-alpha-gamma", "gamma-zero"},
             }
             if i == 0 or case.name == "broadcast" or case.name in extra.get(spec.name, ()):
                 yield pytest.param(spec, case, id=f"{spec.name}-{case.name}")
@@ -68,10 +70,20 @@ def test_gradient_of_gradient(lunar, ops_backend, spec, case, dtype):
     args = test_ops_b._typed_args(case, dtype)
     inputs = test_ops_b._lunar_args(ops_backend, args, spec.grad_args)
     refs = test_ops_b._torch_args(args, spec.grad_args)
-    reference = {"A": test_ops_a, "B": test_ops_b, "C": test_ops_c}[spec.group]._reference
+    if spec.name == "dropout":
+        factors = test_ops_d._dropout_factors(ops_backend, refs[0].shape, refs[1], **case.kwargs)
+        target = refs[0] * to_torch(factors.astype(dtype))
+        ops_backend.set_seed(test_ops_d._SEED)
+    elif spec.group == "D":
+        target = test_ops_d._reference(spec, case, refs, dtype)
+    else:
+        reference = {"A": test_ops_a, "B": test_ops_b, "C": test_ops_c}[spec.group]._reference
+        target = reference(spec, case, refs)
     outputs = _outputs(test_ops_b._lunar_call(spec, case, inputs))
-    targets = _outputs(reference(spec, case, refs))
-    xs, txs = _inputs(inputs), _inputs(refs)
+    _compare_derivatives(lunar, outputs, _outputs(target), _inputs(inputs), _inputs(refs))
+
+
+def _compare_derivatives(lunar, outputs, targets, xs, txs):
     rng = np.random.default_rng(42)
     seeds = _seeds(lunar, outputs, rng)
     tseeds = tuple(to_torch(u, requires_grad=True) for u in seeds)
@@ -121,12 +133,52 @@ def _check_gradient(lunar, spec, case):
         current = list(args)
         for i in spec.grad_args:
             current[i] = test_ops_b._map_arrays(case.args[i], lambda _: next(operands))
+        if spec.name == "dropout":
+            backend.set_seed(test_ops_d._SEED)
         result = _outputs(test_ops_b._lunar_call(spec, case, current))
         grads = lunar.autograd.grad(result, _inputs(current), values[len(xs):], create_graph=True)
         # Linear functions have no path back to x. Give check_grad explicit zeros.
         return _project(grads, weights) + sum(t.sum() * 0 for t in values)
 
     check_grad(gradient, xs + seeds)
+
+
+@pytest.mark.parametrize("name", ACTIVATIONS)
+def test_activation_derivatives(lunar, ops_backend, name):
+    x = lunar.Tensor(_VALUES, requires_grad=True)
+    tx = to_torch(x, requires_grad=True)
+    _compare_derivatives(lunar, (get_activation(name)(x),), (_REFERENCES[name](tx),), (x,), (tx,))
+
+
+def test_relu_zero_and_log_softmax_ties(lunar, ops_backend):
+    for spec in OPS:
+        if spec.name in ("relu", "log_softmax"):
+            for case in spec.inputs():
+                if case.name in ("zero", "epsilon-ties"):
+                    test_gradient_of_gradient(lunar, ops_backend, spec, case, np.float64)
+
+
+@pytest.mark.parametrize("name", ["sigmoid", "softplus"])
+def test_activation_tail_curvature(lunar, ops_backend, name):
+    x = lunar.Tensor([-40., 40.], requires_grad=True)
+    first, = lunar.autograd.grad(get_activation(name)(x).sum(), x, create_graph=True)
+    second, = lunar.autograd.grad(first.sum(), x)
+    z = np.exp(-40.)
+    slope = z / (1 + z)**2
+    expected = [slope, slope] if name == "softplus" else np.array([1., -1.]) * slope * (1 - z) / (1 + z)
+    assert_close_torch(second, expected, atol=0)
+
+
+@pytest.mark.parametrize("soft", [True, False])
+def test_smoothed_cross_entropy(lunar, ops_backend, soft):
+    x = lunar.Tensor(_VALUES, requires_grad=True)
+    tx = to_torch(x, requires_grad=True)
+    target = np.array([[.2, .5, .3], [.6, .3, .1]]) if soft else np.array([1, -100])
+    labels = lunar.Tensor(target, dtype=target.dtype, requires_grad=soft)
+    tlabels = to_torch(labels, requires_grad=soft)
+    loss = lunar.ops.cross_entropy(x, labels, label_smoothing=.2, ignore_index=None if soft else -100)
+    ref = torch.nn.functional.cross_entropy(tx, tlabels, label_smoothing=.2)
+    _compare_derivatives(lunar, (loss,), (ref,), _inputs((x, labels)), _inputs((tx, tlabels)))
 
 
 @pytest.mark.parametrize("spec", [s for s in OPS if s.name in UNSUPPORTED], ids=lambda s: s.name)
