@@ -181,6 +181,10 @@ def _gradient_root(outputs, gradients, create_graph=False):
     return root
 
 
+def _no_backward(grad_out):
+    """Leaves and released nodes have no contributions to send to parents."""
+
+
 class Tensor(Stateful):
     """An array of any shape with optional automatic differentiation.
 
@@ -296,7 +300,7 @@ class Tensor(Stateful):
         self._grad_hooks = []
         self._retain_grad = False
         self.is_leaf = True
-        self._backward = lambda grad_out: None
+        self._backward = _no_backward
         self._prev = ()
         self._graph_released = False
         scope = _checkpoint_scope.get()
@@ -811,7 +815,12 @@ class Tensor(Stateful):
 
     def _inherit_grad(self, *parents):
         """Keep complex operation results in the graph so backward can reject the whole path."""
-        self._requires_grad = backend.is_grad_enabled() and any(p.requires_grad for p in parents)
+        self._requires_grad = False
+        if backend.is_grad_enabled():
+            for parent in parents:
+                if parent.requires_grad:
+                    self._requires_grad = True
+                    break
 
     def requires_grad_(self, requires=True):
         """
@@ -1057,7 +1066,7 @@ class Tensor(Stateful):
         """Drop the parents and the backward rule of this tensor."""
         self._prev = ()
         self._tensor_rules = None
-        self._backward = lambda grad_out: None
+        self._backward = _no_backward
         # Without its parents the tensor would look like the start of a graph,
         # and another pass would silently stop here.
         self._graph_released = True

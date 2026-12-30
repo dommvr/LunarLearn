@@ -270,13 +270,16 @@ def _suppress_activation_hooks():
         _activation_hooks_suppressed.reset(token)
 
 
-def _parents(*tensors):
+def _parents(tensors):
     """Return the distinct operands of an operation in their original order.
 
     Autograd adds up gradients in the order in which it visits parents. Floating-point
     addition is not associative, so that order affects the last bits of the result. A set
     would order tensors by memory address, which changes between runs.
     """
+    # Reuse the tuple needed by the tensor rules for the two common cases.
+    if len(tensors) == 1 or (len(tensors) == 2 and tensors[0] is not tensors[1]):
+        return tensors
     return tuple(dict.fromkeys(tensors))
 
 def _record_backward(out, backward, *parents, rules=None):
@@ -284,7 +287,7 @@ def _record_backward(out, backward, *parents, rules=None):
     out._inherit_grad(*parents)
     if out.requires_grad:
         out._backward = backward
-        out._prev = _parents(*parents)
+        out._prev = _parents(parents)
         # Array rules accumulate repeated operands themselves. Tensor rules
         # need one entry per occurrence, e.g. both factors in x * x.
         if rules is not None:
@@ -309,8 +312,13 @@ def _linear_node(x, apply, adjoint, name):
     return out
 
 
-def _linear_rule(backward, parent, forward, name):
+def _linear_rule(g, output, forward):
     """Use the existing array backward as L.T without accumulating into parent."""
+    # Bind L.T only in create_graph mode. Keep the rule and its parent, never
+    # the output itself, as the linear node may survive the original graph.
+    parent, = output._prev
+    backward, name = output._backward, output.grad_fn
+
     def adjoint(grad):
         saved = parent.grad
         try:
@@ -320,7 +328,7 @@ def _linear_rule(backward, parent, forward, name):
         finally:
             parent.grad = saved
 
-    return (lambda g, y: _linear_node(g, adjoint, forward, name),)
+    return _linear_node(g, adjoint, forward, name)
 
 
 def _apply_activation_hooks(out, *inputs):
@@ -339,7 +347,13 @@ def _apply_activation_hooks(out, *inputs):
     """
     if _activation_hooks_suppressed.get():
         return out
-    for t in _parents(*(operand for operand in inputs if isinstance(operand, Tensor))):
+    # Most nodes have no hooks. Only build a distinct list if a hook will run.
+    for operand in inputs:
+        if isinstance(operand, Tensor) and operand._activation_hooks:
+            break
+    else:
+        return out
+    for t in _parents(tuple(operand for operand in inputs if isinstance(operand, Tensor))):
         for hook in t._activation_hooks:
             new_out = hook(out)
             if new_out is not None:
@@ -1671,8 +1685,8 @@ def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
         grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(xp.broadcast_to(grad, a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.sum(v, axis=axis, keepdims=keepdims, dtype=dtype), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.sum(v, axis=axis, keepdims=keepdims, dtype=dtype)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -1717,8 +1731,8 @@ def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
         grad = xp.flip(xp.cumsum(xp.flip(grad, axis=dim), axis=dim), axis=dim)
         a._accumulate_grad(grad.reshape(a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v, shape=out.shape: xp.cumsum(v, axis=axis, dtype=dtype).reshape(shape), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: xp.cumsum(v, axis=axis, dtype=dtype).reshape(shape)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -1769,8 +1783,8 @@ def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
         grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(xp.broadcast_to(_divide_mean_grad(grad, count), a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.mean(v, axis=axis, keepdims=keepdims), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.mean(v, axis=axis, keepdims=keepdims)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2246,8 +2260,8 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
             return
         a._accumulate_grad(grad_out.reshape(a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v, shape=out.shape: v.reshape(shape), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2294,8 +2308,8 @@ def _transpose_impl(a: Tensor, axes=None) -> Tensor:
             inverse = tuple(inverse)
         a._accumulate_grad(xp.transpose(grad_out, axes=inverse))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.transpose(v, axes=axes), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.transpose(v, axes=axes)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2333,8 +2347,8 @@ def _reshape_impl(a: Tensor, new_shape) -> Tensor:
         grad_a = _pack_sample_last(grad_out).reshape(a.shape)
         a._accumulate_grad(grad_a)
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v, shape=out.shape: v.reshape(shape), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2393,8 +2407,8 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
             grad = xp.moveaxis(accumulated, 0, axis)
         a._accumulate_grad(grad.astype(grad_out.dtype, copy=False))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.pad(v, pad_width, mode=mode), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.pad(v, pad_width, mode=mode)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2561,8 +2575,8 @@ def _split_impl(a: Tensor, sections, axis=0):
             grad[region] = grad_out
             a._accumulate_grad(grad)
 
-        _record_backward(out, _backward, a, rules=_linear_rule(
-            _backward, a, lambda v: v[region], out.grad_fn,
+        _record_backward(out, _backward, a, rules=(
+            lambda g, y: _linear_rule(g, y, lambda v: v[region]),
         ))
         return _apply_activation_hooks(out, a)
 
@@ -2601,8 +2615,8 @@ def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
             return
         a._accumulate_grad(grad_out.reshape(a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v, shape=out.shape: v.reshape(shape), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2640,8 +2654,8 @@ def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
         # Inserting singleton axes changes shape without changing element order.
         a._accumulate_grad(grad_out.reshape(a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v, shape=out.shape: v.reshape(shape), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2709,8 +2723,8 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
             grad_a = grad_a.astype(a.dtype, copy=False)
         a._accumulate_grad(grad_a)
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: v[slices], out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: v[slices]),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2751,8 +2765,8 @@ def _flip_impl(a: Tensor, axis=None) -> Tensor:
         grad_input = xp.flip(grad_out, axis=axis)
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.flip(v, axis=axis), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.flip(v, axis=axis)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2789,8 +2803,8 @@ def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
         inverse_shift = tuple(-value for value in shift) if isinstance(shift, tuple) else -shift
         a._accumulate_grad(xp.roll(grad_out, inverse_shift, axis=axis))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.roll(v, shift, axis=axis), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.roll(v, shift, axis=axis)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -2925,8 +2939,8 @@ def _trace_impl(a: Tensor) -> Tensor:
         # Only the main diagonal contributes, even for rectangular matrices.
         a._accumulate_grad(grad_out * xp.eye(*a.shape, dtype=a.dtype))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.trace(v, dtype=dtype), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.trace(v, dtype=dtype)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -3143,8 +3157,8 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
         xp.add.at(target, positions, upstream)
         a._accumulate_grad(grad.astype(a.dtype, copy=False))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.repeat(v, repeats, axis=axis), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.repeat(v, repeats, axis=axis)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -3191,8 +3205,8 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
         grad = grad_out.reshape(interleaved).sum(axis=tuple(range(0, 2 * rank, 2)))
         a._accumulate_grad(grad.reshape(a.shape))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.tile(v, reps), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.tile(v, reps)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -3241,8 +3255,8 @@ def _tril_impl(a: Tensor, k: int = 0) -> Tensor:
 
         a._accumulate_grad(grad_in)
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.tril(v, k=k), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.tril(v, k=k)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -3279,8 +3293,8 @@ def _expand_impl(a: Tensor, shape: tuple) -> Tensor:
         grad_out = unbroadcast(grad_out, a.shape)
         a._accumulate_grad(grad_out)
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v, shape=out.shape: xp.broadcast_to(v, shape), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: xp.broadcast_to(v, shape)),
     ))
     return _apply_activation_hooks(out, a)
 
@@ -3446,8 +3460,8 @@ def _sort_impl(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tens
         xp.put_along_axis(grad, idx, grad_out, axis=dim)
         a._accumulate_grad(grad)
 
-    _record_backward(values_tensor, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.take_along_axis(v, idx, axis=dim), values_tensor.grad_fn,
+    _record_backward(values_tensor, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.take_along_axis(v, idx, axis=dim)),
     ))
     return _apply_activation_hooks(values_tensor, a), indices_tensor
 
@@ -3734,8 +3748,8 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
             xp.add.at(grad, tuple(coords), grad_out)
         a._accumulate_grad(grad.astype(a.dtype, copy=False))
 
-    _record_backward(out, _backward, a, rules=_linear_rule(
-        _backward, a, lambda v: xp.take_along_axis(v, positions, axis=dim), out.grad_fn,
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.take_along_axis(v, positions, axis=dim)),
     ))
     return _apply_activation_hooks(out, a, index)
 
