@@ -1,6 +1,7 @@
 from .tensor.tensor import Tensor
 from .tensor.parameter import Parameter
 from .tensor import ops
+from . import autograd
 
 from .backend.backend import gpu_available
 from .backend.backend import is_gpu
@@ -26,6 +27,7 @@ __all__ = [
     "Tensor",
     "Parameter",
     "ops",
+    "autograd",
     "gpu_available",
     "is_gpu",
     "device_name",

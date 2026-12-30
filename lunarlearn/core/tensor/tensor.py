@@ -145,6 +145,21 @@ def _record_checkpoint_inputs(out, *parents):
     out._checkpoint_inputs = tuple(dict.fromkeys(inputs))
 
 
+def _gradient_root(outputs, gradients):
+    """Distribute indexed seeds in one pass so shared nodes run their hooks once."""
+    root = Tensor(1.0, device=outputs[0].device)
+    root.requires_grad = True
+    root.is_leaf = False
+    root._prev = tuple(dict.fromkeys(outputs[i] for i, _ in gradients))
+
+    def distribute(_):
+        for i, grad in gradients:
+            outputs[i]._accumulate_grad(grad)
+
+    root._backward = distribute
+    return root
+
+
 class Tensor(Stateful):
     """An array of any shape with optional automatic differentiation.
 
@@ -998,20 +1013,32 @@ class Tensor(Stateful):
         # and another pass would silently stop here.
         self._graph_released = True
 
-    def _backpropagate(self, grad, stop_at=()):
+    def _backpropagate(self, grad, stop_at=(), inputs=None, allow_unused=False):
         """Propagate gradients and return contributions at the given graph boundary."""
         order = self._topological_order(grad_only=True, stop_at=stop_at)
-        # Check before the first hook or gradient, so that a rejected pass changes neither
-        if grad.dtype.kind == "c" or any(t.data.dtype.kind == "c" for t in order):
-            raise RuntimeError(
-                "Backward through complex tensors is unsupported. Use real inputs and intermediates."
-            )
+        # A released node can hide a path to an input, even with allow_unused.
         if any(t._graph_released for t in order):
             raise RuntimeError(
                 "Cannot run backward through a graph that an earlier backward() released. "
                 "Call the earlier backward with retain_graph=True or repeat the forward pass."
             )
-
+        needed = None
+        if inputs is not None:
+            # Parents precede children. A requested intermediate is a result
+            # and can also lie on the path to another requested input.
+            needed = set()
+            results = {}
+            for t in order:
+                if t in inputs or any(p in needed for p in t._prev):
+                    needed.add(t)
+            if not allow_unused and not inputs <= needed:
+                raise RuntimeError("An input was not used. Pass allow_unused=True to return None.")
+            order = [t for t in order if t in needed]
+        # Check before the first hook or gradient, so that a rejected pass changes neither
+        if grad.dtype.kind == "c" or any(t.data.dtype.kind == "c" for t in order):
+            raise RuntimeError(
+                "Backward through complex tensors is unsupported. Use real inputs and intermediates."
+            )
         # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
         # which were already propagated.
         pass_grads = {self: grad.astype(self.dtype, copy=False)}
@@ -1037,15 +1064,22 @@ class Tensor(Stateful):
                     )
                 grad = new_grad
 
-            if t.is_leaf or t._retain_grad:
+            if inputs is not None:
+                if t in inputs:
+                    results[t] = grad
+                    if not any(p in needed for p in t._prev):
+                        continue
+            elif t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one
                 xp = backend.get_array_module(t.data)
                 t.grad = xp.array(grad if t.grad is None else t.grad + grad)
 
             for p, contribution in t._parent_grads(grad):
+                if needed is not None and p not in needed:
+                    continue
                 pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution
 
-        return pass_grads
+        return pass_grads if inputs is None else results
 
 
 # ======================================================
