@@ -205,6 +205,20 @@ def test_convolution_derivatives(lunar, ops_backend, layer_cls, conv, dim, group
             _compare_derivatives(lunar, (output,), (ref,), xs, txs)
 
 
+def test_grouped_window_seed_gradient(lunar, ops_backend):
+    # ConvND can flatten away a missing group axis. Inspect L v directly at
+    # the seed of L.T u, before the next matrix product reshapes it.
+    rng = np.random.default_rng(42)
+    x = lunar.Tensor(rng.normal(size=(2, 4, 4, 5)), requires_grad=True)
+    columns = lunar.ops._im2col_impl(x, (2, 2), 1, split_groups=2)
+    seed = lunar.Tensor(rng.normal(size=(2, 8, 24)), requires_grad=True)
+    dx, = lunar.autograd.grad(columns, x, seed, create_graph=True)
+    v = lunar.Tensor(rng.normal(size=x.shape))
+    du, = lunar.autograd.grad(dx, seed, v)
+    expected = F.unfold(to_torch(v), 2).permute(1, 2, 0).reshape(2, 8, 24)
+    assert_close_torch(du, expected)
+
+
 @pytest.mark.parametrize("pool,reference", [(MaxPool2D, F.max_pool2d), (AveragePool2D, F.avg_pool2d)])
 def test_pooling_derivatives(lunar, ops_backend, pool, reference):
     x = lunar.Tensor(np.random.default_rng(42).normal(size=(2, 2, 4, 5)), requires_grad=True)
