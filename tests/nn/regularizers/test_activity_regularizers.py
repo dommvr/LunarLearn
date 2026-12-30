@@ -31,6 +31,7 @@ from lunarlearn.nn.layers import BaseLayer, Conv2D, Dense, Flatten
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD
 from lunarlearn.train.trainer import Trainer
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 _LR = 0.125
@@ -698,6 +699,63 @@ def test_penalty_inside_checkpoint(structure, kind):
         np.testing.assert_allclose(value, ref, **_EXACT)
     for p, before in zip(actual.params, actual.initial, strict=True):
         np.testing.assert_array_equal(p.data, before)
+
+
+@pytest.mark.parametrize("value", [0.0, 3, np.float32(0.375)])
+@pytest.mark.parametrize("mode", ["single", "mixed", "nested"])
+@pytest.mark.xfail(strict=True, reason="K-1010")
+def test_checkpoint_numeric_hook(ops_backend, value, mode):
+    from lunarlearn.core.tensor import checkpoint
+
+    def run(wrapped):
+        first, last = Dense(1, bias=False), Dense(1, bias=False)
+        for layer, weight in ((first, 2.), (last, -0.5)):
+            layer.initialize((1,))
+            layer.W.data[...] = weight
+        first.activity_regularizer = reg.ActivationHook(lambda y: value)
+        if mode != "single":
+            last.activity_regularizer = reg.Activity(0.25, mode="l2")
+
+        def segment(v):
+            h = checkpoint(first, v) if wrapped and mode == "nested" else first(v)
+            return last(h)
+
+        x = Tensor([[1.], [-2.]], requires_grad=True)
+        y = checkpoint(segment, x) if wrapped else segment(x)
+        constant, = first.pop_activity_penalties()
+        if wrapped:
+            assert isinstance(constant, Tensor)
+            assert constant.shape == () and constant.device == y.device
+            assert not constant.requires_grad and not constant._prev
+            assert constant.item() == value
+        else:
+            assert constant is value
+        loss = y.sum() + constant
+        if mode != "single":
+            penalty, = last.pop_activity_penalties()
+            assert penalty.requires_grad
+            loss = loss + 3 * penalty
+        loss.backward()
+        assert first.pop_activity_penalties() == last.pop_activity_penalties() == []
+        return y.data, loss.data, x.grad, first.W.grad, last.W.grad
+
+    reference, actual = run(False), run(True)
+    for result, expected in zip(actual, reference, strict=True):
+        ops_backend.xp.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-1010")
+def test_checkpoint_invalid_hook_names_layer(ops_backend):
+    from lunarlearn.core.tensor import checkpoint
+
+    layer = Dense(1)
+    layer.activity_regularizer = reg.ActivationHook(lambda y: None)
+    x = Tensor([[1.]])
+    layer(x)
+    assert layer.pop_activity_penalties() == [None]
+    with pytest.raises(TypeError, match="Dense"):
+        checkpoint(layer, x)
+    assert layer.pop_activity_penalties() == []
 
 
 def test_penalty_inside_checkpoint_lazy_forward():
