@@ -1,6 +1,8 @@
 """Second derivatives with respect to both operands and incoming gradients."""
 
 import re
+import types
+import weakref
 
 import numpy as np
 import pytest
@@ -9,11 +11,12 @@ import torch
 from tests.core import test_ops_a, test_ops_b, test_ops_c
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
+from tests.core.tensor.test_graph_release import without_gc as without_gc
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 UNSUPPORTED = {"unary_op", "elementwise_op", "renorm", "scatter", "inv", "det", "svd", "solve", "einsum"}
 PENDING = {
-    "tanh", "im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather", "avg_pool2d",
+    "im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather", "avg_pool2d",
     "upsample", "dispatch_amp", "relu", "sigmoid", "softmax", "log_softmax", "log_sigmoid", "elu",
     "mean_absolute_error", "mean_squared_error", "nll_loss", "cross_entropy", "binary_cross_entropy",
     "binary_cross_entropy_with_logits", "dice", "binary_cross_entropy_dice", "cosine_similarity",
@@ -51,7 +54,7 @@ def _outputs(value):
 
 
 def _seeds(lunar, outputs, rng):
-    return tuple(lunar.Tensor(rng.standard_normal(t.shape), dtype=t.dtype, requires_grad=True)
+    return tuple(lunar.Tensor(rng.standard_normal(t.shape), dtype=t.data.dtype, requires_grad=True)
                  for t in outputs)
 
 
@@ -91,6 +94,18 @@ def test_gradient_of_gradient(lunar, ops_backend, spec, case, dtype):
 
 @pytest.mark.parametrize("spec,case", list(_cases()))
 def test_gradient_finite_differences(lunar, spec, case):
+    _check_gradient(lunar, spec, case)
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_gpu_gradient_finite_differences(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    for param in _cases():
+        _check_gradient(lunar, *param.values)
+
+
+def _check_gradient(lunar, spec, case):
     from lunarlearn.core.backend import backend
 
     args = test_ops_b._lunar_args(backend, case.args, spec.grad_args)
@@ -220,3 +235,122 @@ def test_repeated_concatenation_and_stack(lunar, ops_backend):
     dx, = lunar.autograd.grad((z * z).sum(), x, create_graph=True)
     assert_close_torch(dx, [8., -16.])
     assert_close_torch(lunar.autograd.grad(dx.sum(), x)[0], [8., 8.])
+
+
+def test_backward_accumulates_and_clears_graph(lunar, ops_backend):
+    x = lunar.Parameter([2., -3.])
+    y = x.to_compute() ** 3
+    y.retain_grad()
+    seed = lunar.Tensor([0.5, 1.], requires_grad=True)
+    tx, tu = (to_torch(t.data, requires_grad=True) for t in (x, seed))
+    expected, = torch.autograd.grad(tx ** 3, tx, tu, create_graph=True)
+    assert x.grad_tensor is y.grad_tensor is None
+    with pytest.raises(ValueError, match="retain_graph"):
+        y.backward(seed, retain_graph=False, create_graph=True)
+    for count in (1, 2):
+        with ops_backend.no_grad():
+            y.backward(seed, create_graph=True)
+        assert isinstance(x.grad, ops_backend.xp.ndarray)
+        assert_close_torch(x.grad, expected * count)
+        assert_close_torch(x.grad_tensor, expected * count)
+        assert_close_torch(y.grad_tensor, tu * count)
+        assert "grad_tensor" not in x.state_dict()
+        assert "grad_tensor" not in x.master.state_dict()
+    second = lunar.autograd.grad(x.grad_tensor.sum(), (x, seed), retain_graph=True)
+    refs = torch.autograd.grad(2 * expected.sum(), (tx, tu))
+    for value, ref in zip(second, refs, strict=True):
+        assert_close_torch(value, ref)
+    y.backward(seed)
+    assert_close_torch(x.grad, 3 * expected)
+    assert x.grad_tensor is y.grad_tensor is None
+    (x.master * x.master).sum().backward(create_graph=True)
+    assert x.grad_tensor is not None
+    x.zero_grad()
+    assert x.grad is x.grad_tensor is None
+
+
+def test_processor_and_optimizer_use_arrays(lunar, ops_backend):
+    from lunarlearn.nn.layers.dense import Dense
+    from lunarlearn.nn.optim.optimizers.sgd import SGD
+    from lunarlearn.train.gradient_processor.gradient_processor import GradientProcessor
+
+    layer = Dense(1)
+    x = lunar.Tensor([[2., -3.]])
+    out = layer(x)
+    before = to_torch(layer.W.data)
+    out.backward(create_graph=True)
+    processor = GradientProcessor({"clip_value": 1.})
+    processor.accumulate()
+    assert processor.process(layer)
+    assert_close_torch(layer.W.grad, [[1., -1.]])
+    assert_close_torch(layer.W.grad_tensor, [[2., -3.]])
+    opt = SGD(0.25)
+    opt.step(layer.parameters())
+    assert_close_torch(layer.W.data, before - torch.tensor([[.25, -.25]]))
+    opt.zero_grad(layer.parameters())
+    assert layer.W.grad is layer.W.grad_tensor is None
+
+
+def test_mlp_hessian_vector_product(lunar, ops_backend):
+    from lunarlearn.nn.layers.dense import Dense
+    from lunarlearn.nn.loss.loss import MeanSquaredError
+
+    x = lunar.Tensor([[.5, -.2], [-.3, .7]], requires_grad=True)
+    target = lunar.Tensor([[.2], [-.4]])
+    hidden, head = Dense(3, activation="tanh"), Dense(1)
+    loss = MeanSquaredError()(head(hidden(x)), target)
+    xs = (x, hidden.W, hidden.b, head.W, head.b)
+    txs = tuple(to_torch(t.data, requires_grad=True) for t in xs)
+    tx, w1, b1, w2, b2 = txs
+    output = (tx @ w1.T + b1).tanh() @ w2.T + b2
+    expected = (output - to_torch(target)).square().mean()
+    vectors = _seeds(lunar, xs, np.random.default_rng(42))
+    grads = lunar.autograd.grad(loss, xs, create_graph=True)
+    refs = torch.autograd.grad(expected, txs, create_graph=True)
+    _project(grads, vectors).backward()
+    hvp = torch.autograd.grad(_project(refs, map(to_torch, vectors)), txs)
+    for t, ref in zip(xs, hvp, strict=True):
+        assert_close_torch(t.grad, ref)
+
+
+def test_release_both_graphs(lunar, ops_backend, without_gc):
+    x = lunar.Tensor([.2, -.8], requires_grad=True)
+    hidden = lunar.ops.tanh(x * x)
+    loss = (hidden * hidden).sum()
+    loss.backward(create_graph=True)
+    first = x.grad_tensor
+    final = first.sum()
+    refs = [weakref.ref(t) for t in final._topological_order() if t._prev and t is not final]
+    assert refs
+    del hidden, loss, first
+    final.backward()
+    assert x.grad_tensor is None
+    assert all(ref() is None for ref in refs)
+
+
+def _captured_arrays(obj, visited):
+    """Follow closure cells, defaults and containers, stopping at arrays and tensors."""
+    if id(obj) in visited:
+        return set()
+    visited.add(id(obj))
+    if isinstance(obj, np.ndarray):
+        return {id(obj)}
+    if hasattr(obj, "_prev"):
+        return {id(obj.data)}
+    if isinstance(obj, types.FunctionType):
+        obj = (*(obj.__defaults__ or ()), *(cell.cell_contents for cell in obj.__closure__ or ()))
+    if isinstance(obj, (tuple, list)):
+        return set().union(*(_captured_arrays(item, visited) for item in obj))
+    return set()
+
+
+def test_rules_retain_no_extra_arrays(lunar, without_gc):
+    from lunarlearn.core.backend import backend
+
+    for param in _cases():
+        spec, case = param.values
+        args = test_ops_b._lunar_args(backend, case.args, spec.grad_args)
+        for out in _outputs(test_ops_b._lunar_call(spec, case, args)):
+            for t in out._topological_order():
+                existing = _captured_arrays((t._prev, t._backward), set())
+                assert _captured_arrays(t._tensor_rules, set()) <= existing, spec.name

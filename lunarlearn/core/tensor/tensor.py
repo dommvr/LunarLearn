@@ -224,6 +224,7 @@ class Tensor(Stateful):
     # Core initialization
     # ======================================================
     _tensor_rules = None
+    grad_tensor = None
 
     def __init__(self, data, requires_grad=False, dtype=None, device=None):
         if isinstance(data, Tensor):
@@ -342,6 +343,7 @@ class Tensor(Stateful):
         if "grad" in state:
             # A saved None clears the gradient from before loading
             self.grad = _copy_state_grad(state["grad"], self)
+            self.grad_tensor = None
         if "requires_grad" in state:
             self.requires_grad = state["requires_grad"]
 
@@ -620,8 +622,9 @@ class Tensor(Stateful):
     # Conversion / utility
     # ======================================================
     def zero_grad(self):
-        """Clear gradients (set to None)."""
+        """Clear grad and grad_tensor, breaking any cycle through the gradient graph."""
         self.grad = None
+        self.grad_tensor = None
     def detach(self):
         """Return a copy with the same dtype, detached from the graph."""
         return Tensor(self.data, requires_grad=False, dtype=self.dtype, device=self.device)
@@ -698,6 +701,8 @@ class Tensor(Stateful):
             hook_fn (Callable): A function that takes the total gradient of the pass as an array
                 (the sum over all uses of this tensor) and returns a replacement or None.
                 A complex replacement makes `backward()` raise RuntimeError.
+                With create_graph=True the argument is a Tensor. Return a new Tensor or
+                None, as in-place changes would not be recorded in the gradient graph.
         Returns:
             The hook function (so it can be removed later if desired).
         """
@@ -994,7 +999,7 @@ class Tensor(Stateful):
                 contributions.append((parent, contribution.to(dtype=parent.dtype)))
         return contributions
 
-    def backward(self, grad=None, retain_graph=False):
+    def backward(self, grad=None, retain_graph=None, create_graph=False):
         """
         Backpropagate gradients through the computation graph.
 
@@ -1006,18 +1011,25 @@ class Tensor(Stateful):
         x passes it on to its parents. Leaves and tensors marked with `retain_grad()` add
         dL/dx to their `grad`, which therefore accumulates over several calls.
 
-        Afterwards the graph is released, even if the pass fails. Intermediate tensors that
+        By default the graph is released, even if the pass fails. Intermediate tensors that
         are not used elsewhere are freed at once, and the others keep their data and `grad`.
         A leaf has no graph, so `backward()` may be called on it any number of times.
 
         Args:
             grad (xp.ndarray or Tensor, optional): Gradient of L with respect to this tensor,
                 of the same shape. Defaults to one, only for single-element tensors.
-            retain_graph (bool): Keep the graph and its intermediate results in memory for
+            retain_graph (bool, optional): Keep the graph and its intermediate results in memory for
                 another backward pass, e.g. when two losses share a part of the graph.
-                Defaults to False.
+                Defaults to create_graph.
+            create_graph (bool): Also accumulate derivatives as Tensors in grad_tensor.
+                Defaults to False. The array grad stays independent for optimizers.
+                Call zero_grad() to break cycles, or use autograd.grad for penalties.
+                An ordinary backward clears grad_tensor wherever it accumulates.
 
         Raises:
+            ValueError: If create_graph=True and retain_graph=False.
+            NotImplementedError: If an operation has no differentiable backward.
+            TypeError: If a hook returns a non-Tensor replacement with create_graph=True.
             RuntimeError: If grad is missing for a tensor with more than one element,
                 its shape or device differs from that of this tensor, the gradient or
                 a tracked tensor is complex, or an earlier pass released part of the graph.
@@ -1030,6 +1042,8 @@ class Tensor(Stateful):
             >>> loss.backward(retain_graph=True)  # x.grad = [2, 4]
             >>> loss.backward()                   # x.grad = [4, 8], the graph is released
         """
+        retain_graph = _retain_graph(retain_graph, create_graph)
+        seed = grad
         if isinstance(grad, Tensor):
             grad = grad.data
         xp = backend.get_array_module(self.data, grad)
@@ -1043,7 +1057,17 @@ class Tensor(Stateful):
             return
 
         try:
-            self._backpropagate(grad)
+            if create_graph:
+                with _gradient_mode():
+                    if grad.dtype.kind == "c":
+                        raise RuntimeError("Complex gradients are unsupported. Use a real gradient.")
+                    if isinstance(seed, Tensor):
+                        seed = seed.to(dtype=self.dtype)
+                    else:
+                        seed = Tensor(grad, dtype=self.dtype, device=self.device)
+                    self._backpropagate(seed, create_graph=True)
+            else:
+                self._backpropagate(grad)
         finally:
             if not retain_graph:
                 self._release_graph()
@@ -1133,7 +1157,14 @@ class Tensor(Stateful):
             elif t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one
                 xp = backend.get_array_module(t.data)
-                t.grad = xp.array(grad if t.grad is None else t.grad + grad)
+                if create_graph:
+                    t.grad_tensor = grad if t.grad_tensor is None else t.grad_tensor + grad
+                    array = grad.data
+                else:
+                    if t.grad_tensor is not None:
+                        t.grad_tensor = None
+                    array = grad
+                t.grad = xp.array(array if t.grad is None else t.grad + array)
 
             parents = t._parent_grad_tensors(grad, needed) if create_graph else t._parent_grads(grad)
             for p, contribution in parents:

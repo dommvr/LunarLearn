@@ -3877,6 +3877,7 @@ def _tanh_impl(a: Tensor) -> Tensor:
         op=xp.tanh,
         grad_fn=lambda grad_out, a_data: grad_out * (1 - xp.tanh(a_data) ** 2),
         name="tanh",
+        rules=lambda a: (lambda g, y: g * (1 - y * y),),
         promote_integral=True,
     )
 

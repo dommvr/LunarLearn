@@ -172,6 +172,7 @@ class Parameter(Stateful):
         # restore grad, where a saved None clears the gradient from before loading
         if "master_grad" in state:
             self.master.grad = _copy_state_grad(state["master_grad"], self.master)
+            self.master.grad_tensor = None
 
         # load submodules if present and initialized
         if "normalization" in state and self.normalization is not None:
@@ -212,6 +213,11 @@ class Parameter(Stateful):
     def grad(self, value):
         _check_real(value)
         self.master.grad = value
+
+    @property
+    def grad_tensor(self):
+        """Differentiable gradient of the master weight, or None after zero_grad()."""
+        return self.master.grad_tensor
 
     @property
     def shape(self):
@@ -294,8 +300,8 @@ class Parameter(Stateful):
         self.compute._activation_hooks = self.master._activation_hooks
 
     def zero_grad(self):
-        """Clear master gradient."""
-        self.master.grad = None
+        """Clear the master gradient and release its derivative graph."""
+        self.master.zero_grad()
 
     def __repr__(self):
         return f"Parameter(master={self.master}, compute={self.compute}, grad={self.master.grad})"

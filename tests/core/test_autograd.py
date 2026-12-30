@@ -36,6 +36,20 @@ def test_python_scalar_seed(lunar, ops_backend):
         lunar.autograd.grad(x * x, x, grad_outputs=1.0)
 
 
+def test_only_intermediate_input(lunar, ops_backend):
+    x = lunar.Tensor(2., requires_grad=True)
+    tx = to_torch(x, requires_grad=True)
+    h, th = x * x, tx * tx
+    calls = []
+    x.register_grad_hook(calls.append)
+    expected, = torch.autograd.grad(th ** 3, th)
+    for create in (True, False):
+        actual, = lunar.autograd.grad(h ** 3, h, create_graph=create)
+        assert_close_torch(actual, expected)
+        assert not calls
+        assert x.grad is h.grad is None
+
+
 def test_unused_and_retain_graph(lunar, ops_backend):
     x = lunar.Parameter([2.])
     z = lunar.Tensor([1.], requires_grad=True)
