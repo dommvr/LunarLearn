@@ -1956,3 +1956,4 @@ Commit: "W{n}: ...".
 | 2026-12-30 | F8.9-C: Z-309. Nowe F8.9a (T+N, K-1009, K-1010) po F8.9 i przed F8.10 E, z opcjonalnym przeglądem F8.9a-C. | Właściciel przyjął Z-309 (D-267). F8.9 jest zamknięte, a żadne inne zadanie przed F8.10 E nie zmienia `checkpoint`. |
 | 2026-12-30 | F8.7-C kroku 4a: Z-311 i Z-312. Krok 5 planu F8.7 prowadzi grupy z jedną wartością wersją podstawową. Prompt F8.7-C mierzy każdy model i tryb AMP w osobnym procesie. F8.15 bada przyczynę K-1012. | Właściciel przyjął propozycje (D-269). |
 | 2026-12-30 | Jeden przegląd F8.7-C po sesji 3 obejmuje też kroki 5 i 6 sesji 2. Prompt F8.7-C dolicza odhaczone kroki, których nie sprawdził wcześniejszy przegląd. | Polecenie właściciela (D-271), żeby nie robić dwóch osobnych przeglądów. |
+| 2026-12-30 | F8.7-C sesji 2 i 3: Z-313. Sesja 4 planu F8.7 zaczyna się od kroku 9a (`epsilon` jako tablica w normalizacji, K-1013). | Właściciel przyjął propozycję (D-272). |
