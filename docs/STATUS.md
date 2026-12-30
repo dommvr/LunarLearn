@@ -14,9 +14,96 @@ Ostatnia aktualizacja: 2026-12-30 — przegląd F8.7-C kroku 4a, bez poważnych 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.7 E, sesja 3** (Codex · xhigh, pod RTX 4090), kroki 7–9. Potem jeden F8.7-C dla sesji 3 oraz kroków 5 i 6 sesji 2 (D-271). Krok 4a już sprawdzony. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7-C** (Claude Code), wspólny przegląd kroków 5–6 sesji 2 i 7–9 sesji 3 (D-271). Potem F8.7 E, sesja 4. Krok 4a już sprawdzony. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **F8.7 E, sesja 2**, `79ef0e0 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 349 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. **Ostatni komplet lokalny** F8.7-C kroku 4a, `check.py full --sequential` na czystym klonie `82ea9b4 + uncommitted changes` (tylko nowy test, bez kandydata kroku 5), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 284 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 631 s. |
+| Testy | **F8.7 E, sesja 3**, `530f2a9 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 372 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. **Ostatni komplet lokalny** F8.7-C kroku 4a, `check.py full --sequential` na czystym klonie `82ea9b4 + uncommitted changes` (tylko nowy test, bez kandydata kroku 5), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 284 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 631 s. |
+
+### F8.7 E, sesja 3 — kroki 7–9 (2026-12-30)
+
+**Krok 7, Z-278** (`360c9a3`). Grupy są widokiem świeżych kolumn wewnątrz węzła im2col. Backward przywraca dwa wymiary, profiler nadal obejmuje `_im2col_impl`. Bez zmian API i polityki AMP. Tabela `test_conv_matches_torch` już sprawdza wyniki oraz gradienty dla G = 1, 2 i C w 1D–3D.
+
+GTX 1060, Intel Core i5-4460, `ed7d616` → `ed7d616 + uncommitted changes`. Depthwise 4×96×28×28, 7×7, padding 3, float32. Osobna pula CuPy od wejścia w forward, szczyt z `MemoryHook.malloc_postprocess`. Po forwardzie 125 849 088 → 66 842 112 B, szczyt razem z backwardem 189 630 976 → 130 624 000 B. Różnica to dokładnie jedna macierz kolumn (59 006 976 B). Nowy test nie przechodził przed poprawką. Quick ConvND 106 CPU + 1 slow + 22 GPU passed. `compare.py HEAD` CPU i GPU oraz `compare.py 5684988` GPU z wyłączonymi kernelami, bitowo równe wyniki i gradienty wejścia, wag oraz biasu w 1D, 2D i 3D.
+
+**Wszystkie poniższe A/B** na wolnej RTX 4090, RunPod `viswpdg8g4zf9r`, AMD Ryzen 9 9950X, `nproc 13`, CuPy 14.3.0. Dwie serie po pięć par procesów off → on. Tabele zawierają Q1/medianę/Q3 w ms z median procesów i procent skrócenia. Sufiks 0 oznacza bez AMP, 1 z AMP, f forward, b backward, s krok. Dane w `/workspace/tmp/f87/` w katalogach o nazwach zadań bez prefiksu F8.7-.
+
+`F8.7-split3b`, 02:35:23–02:37:00 UTC, `ed7d616 + uncommitted changes`. W pomiarze off skrypt odtwarza poprzedni Tensor.reshape po im2col, on używa D12. Sama zmiana D12 działa niezależnie od flagi. Depthwise 8×96×28×28, jądra 3 i 7. Pierwszą próbę split3 (02:33:58–02:34:08 UTC) przerwał odczyt nieobecnej sekcji models w JSON samych operacji.
+
+| Przypadek | Seria 1 | Seria 2 |
+|---|---|---|
+| depth3-0f | 0.1988/0.1988/0.1997 → 0.1885/0.1889/0.1929 (4.98%) | 0.1988/0.2006/0.2012 → 0.1892/0.19/0.1942 (5.28%) |
+| depth3-0b | 0.1877/0.1879/0.1879 → 0.1854/0.1866/0.1882 (0.69%) | 0.1878/0.1885/0.1906 → 0.1845/0.1846/0.1913 (2.07%) |
+| depth7-0f | 0.6718/0.6736/0.6757 → 0.4084/0.4126/0.4164 (38.75%) | 0.6711/0.6737/0.6738 → 0.412/0.4127/0.4176 (38.74%) |
+| depth7-0b | 0.5539/0.5551/0.5554 → 0.5579/0.559/0.5599 (-0.7%) | 0.5546/0.5554/0.5568 → 0.5566/0.5568/0.5572 (-0.25%) |
+| depth3-1f | 0.215/0.2155/0.2161 → 0.2083/0.2084/0.2109 (3.29%) | 0.2159/0.2162/0.2164 → 0.2088/0.211/0.2121 (2.41%) |
+| depth3-1b | 0.2084/0.2087/0.2089 → 0.2025/0.2043/0.2062 (2.11%) | 0.2076/0.2081/0.2083 → 0.205/0.2056/0.2074 (1.2%) |
+| depth7-1f | 0.5217/0.5248/0.5256 → 0.3914/0.3923/0.3923 (25.25%) | 0.523/0.5237/0.5237 → 0.3937/0.3942/0.3975 (24.73%) |
+| depth7-1b | 0.4238/0.4262/0.4267 → 0.4196/0.4239/0.4247 (0.54%) | 0.4215/0.4237/0.4242 → 0.421/0.4222/0.4268 (0.35%) |
+
+**Krok 8, D9**. `F8.7-windows3`, 02:39:30–02:41:08 UTC, `360c9a3 + uncommitted changes` z oboma kandydatami. Do `--ops conv2d_im2col` dołączono bezpośrednio `ops.im2col` i jego backward (col2im). Nazwa winCkKhH opisuje kanały, jądro i bok po paddingu. Pierwsze trzy przypadki to M2, N=128, ostatnie dwa depthwise, N=8. **col2im** skraca czas o ponad 20% na każdym kształcie w obu seriach, kwartyle rozłączne. **im2col** nie osiąga progu na większości kształtów i wydłuża czas dla drugiego splotu M2. Zostają wycinki, źródło kandydata w planie §7 dla kroku 15.
+
+| Przypadek | Seria 1 | Seria 2 |
+|---|---|---|
+| win3k3h34-0f | 0.0677/0.0677/0.0682 → 0.0631/0.0632/0.0633 (6.65%) | 0.0674/0.0678/0.0679 → 0.063/0.0631/0.0632 (6.93%) |
+| win3k3h34-0b | 0.0829/0.0832/0.084 → 0.0427/0.0428/0.0428 (48.56%) | 0.0829/0.0851/0.0853 → 0.0428/0.0429/0.0429 (49.59%) |
+| win32k3h18-0f | 0.1303/0.1305/0.1314 → 0.1377/0.1381/0.1382 (-5.82%) | 0.1307/0.1309/0.131 → 0.1376/0.1378/0.1379 (-5.27%) |
+| win32k3h18-0b | 0.1008/0.1026/0.1029 → 0.0768/0.0769/0.0773 (25.05%) | 0.1023/0.1033/0.1034 → 0.0769/0.077/0.0772 (25.46%) |
+| win96k3h6-0f | 0.0614/0.0614/0.062 → 0.0401/0.0403/0.0404 (34.36%) | 0.0606/0.0615/0.0619 → 0.0402/0.0402/0.0403 (34.63%) |
+| win96k3h6-0b | 0.0797/0.0802/0.0802 → 0.0393/0.0396/0.0398 (50.62%) | 0.0806/0.0807/0.0811 → 0.0397/0.0397/0.0398 (50.81%) |
+| win96k3h30-0f | 0.0628/0.0628/0.0632 → 0.0501/0.0506/0.0506 (19.43%) | 0.0627/0.0631/0.0631 → 0.0504/0.0506/0.0507 (19.81%) |
+| win96k3h30-0b | 0.0821/0.0827/0.083 → 0.0481/0.0487/0.0489 (41.11%) | 0.083/0.0843/0.0844 → 0.0488/0.0489/0.049 (41.99%) |
+| win96k7h34-0f | 0.2469/0.2474/0.2482 → 0.2005/0.2006/0.2007 (18.92%) | 0.2469/0.2474/0.2479 → 0.1999/0.2007/0.2008 (18.88%) |
+| win96k7h34-0b | 0.3106/0.3106/0.3115 → 0.209/0.2093/0.2098 (32.61%) | 0.3091/0.3098/0.3119 → 0.2091/0.2093/0.2096 (32.44%) |
+| win3k3h34-1f | 0.0734/0.0734/0.0738 → 0.0691/0.0692/0.0693 (5.72%) | 0.0735/0.0736/0.0737 → 0.069/0.069/0.0691 (6.25%) |
+| win3k3h34-1b | 0.0881/0.0885/0.0889 → 0.0469/0.047/0.0474 (46.89%) | 0.0875/0.0889/0.0891 → 0.0467/0.0471/0.0473 (47.02%) |
+| win32k3h18-1f | 0.1286/0.1286/0.1286 → 0.1297/0.1299/0.13 (-1.01%) | 0.1284/0.1286/0.129 → 0.1296/0.1298/0.1298 (-0.93%) |
+| win32k3h18-1b | 0.1075/0.1087/0.1091 → 0.0842/0.0843/0.0843 (22.45%) | 0.1073/0.1076/0.1094 → 0.084/0.084/0.0842 (21.93%) |
+| win96k3h6-1f | 0.0686/0.0697/0.0702 → 0.0475/0.0476/0.0478 (31.71%) | 0.0685/0.0686/0.0692 → 0.0475/0.0477/0.0478 (30.47%) |
+| win96k3h6-1b | 0.0861/0.0867/0.0871 → 0.0434/0.0437/0.0439 (49.6%) | 0.0862/0.0864/0.0865 → 0.0436/0.0436/0.0437 (49.54%) |
+| win96k3h30-1f | 0.071/0.0712/0.0714 → 0.0583/0.0584/0.0587 (17.98%) | 0.0704/0.071/0.0716 → 0.0585/0.0586/0.0589 (17.46%) |
+| win96k3h30-1b | 0.0901/0.0906/0.0909 → 0.0532/0.0533/0.0535 (41.17%) | 0.0893/0.09/0.0906 → 0.0535/0.0535/0.0536 (40.56%) |
+| win96k7h34-1f | 0.2524/0.2524/0.2524 → 0.2003/0.201/0.2017 (20.36%) | 0.2509/0.252/0.2522 → 0.2007/0.2012/0.2018 (20.16%) |
+| win96k7h34-1b | 0.3061/0.3063/0.3079 → 0.1291/0.1299/0.1299 (57.59%) | 0.3014/0.3029/0.3031 → 0.1296/0.1299/0.1302 (57.11%) |
+
+**Ostateczny zestaw** (`530f2a9`). RTX 4090, Ryzen 9 9950X, `nproc 13`, `360c9a3 + uncommitted changes`, `F8.7-fold3` 02:43:16–03:02:45 UTC. Każdy model i tryb AMP w osobnym procesie (K-1012). Modele obrazowe 224×224, partie ResNet-18 32, MobileNetV2 16 i ConvNeXt-T 8. Wiersze win mierzą sam backward im2col, pozostałe pełny krok ze wszystkimi kernelami off → on. Żaden M2 ani M3 nie zwolnił. Na całych splotach `--ops conv2d_im2col` zysk jest mniejszy niż na samym składaniu okien, bo pozostają mnożenie macierzy i zmiany układu danych.
+
+| Przypadek | Seria 1 | Seria 2 |
+|---|---|---|
+| win3k3h34-0b | 0.0821/0.084/0.0842 → 0.0433/0.0434/0.0436 (48.33%) | 0.084/0.0846/0.0851 → 0.0431/0.0432/0.0432 (48.94%) |
+| win32k3h18-0b | 0.1028/0.103/0.1031 → 0.0772/0.0777/0.0777 (24.56%) | 0.101/0.1027/0.1028 → 0.0774/0.0775/0.0775 (24.54%) |
+| win96k3h6-0b | 0.0808/0.0808/0.0814 → 0.0402/0.0402/0.0403 (50.25%) | 0.0799/0.08/0.0822 → 0.0403/0.0403/0.0403 (49.62%) |
+| win96k3h30-0b | 0.0825/0.0826/0.0835 → 0.049/0.0496/0.0498 (39.95%) | 0.0832/0.0833/0.0846 → 0.0492/0.0493/0.0494 (40.82%) |
+| win96k7h34-0b | 0.3097/0.3104/0.3109 → 0.21/0.2103/0.2107 (32.25%) | 0.3095/0.3098/0.3111 → 0.2099/0.2099/0.2101 (32.25%) |
+| win3k3h34-1b | 0.0885/0.0885/0.0889 → 0.0472/0.0473/0.0478 (46.55%) | 0.0879/0.088/0.0882 → 0.0474/0.0475/0.0477 (46.02%) |
+| win32k3h18-1b | 0.109/0.1096/0.1097 → 0.0846/0.0848/0.0851 (22.63%) | 0.1078/0.1093/0.1099 → 0.0846/0.0847/0.0848 (22.51%) |
+| win96k3h6-1b | 0.087/0.0872/0.0876 → 0.0442/0.0444/0.0446 (49.08%) | 0.0873/0.0874/0.0877 → 0.0441/0.0444/0.0445 (49.2%) |
+| win96k3h30-1b | 0.0897/0.0899/0.0901 → 0.0542/0.0542/0.0545 (39.71%) | 0.0887/0.0887/0.0894 → 0.054/0.054/0.0542 (39.12%) |
+| win96k7h34-1b | 0.3051/0.306/0.3079 → 0.1302/0.1305/0.1305 (57.35%) | 0.3038/0.3042/0.3054 → 0.1302/0.1303/0.1303 (57.17%) |
+| m2-0s | 6.889/6.897/6.9311 → 5.7598/5.7811/5.8082 (16.18%) | 6.873/6.8816/6.9095 → 5.7673/5.7789/5.7802 (16.02%) |
+| m2-1s | 7.6986/7.7008/7.7075 → 6.5618/6.5629/6.5905 (14.78%) | 7.7076/7.7223/7.7241 → 6.5885/6.5955/6.598 (14.59%) |
+| m3-0s | 12.9928/13.034/13.0386 → 10.3497/10.3749/10.4041 (20.4%) | 13.0279/13.0557/13.1252 → 10.3378/10.3807/10.4226 (20.49%) |
+| m3-1s | 15.3837/15.4651/15.6052 → 12.7683/12.7873/12.8619 (17.32%) | 15.4463/15.4589/15.5137 → 12.7839/12.8602/12.862 (16.81%) |
+| ResNet18-0s | 48.4292/48.4428/48.4618 → 44.916/44.9192/44.9262 (7.27%) | 48.4103/48.4337/48.439 → 44.9107/44.9309/44.9311 (7.23%) |
+| ResNet18-1s | 44.907/44.9324/44.9713 → 41.2752/41.3274/41.3313 (8.02%) | 44.8914/44.908/44.9619 → 41.2891/41.2929/41.2983 (8.05%) |
+| MobileNetV2-0s | 52.2606/52.4/52.4586 → 44.0772/44.1055/44.2355 (15.83%) | 52.2678/52.4173/52.5188 → 44.0153/44.1412/44.1505 (15.79%) |
+| MobileNetV2-1s | 55.7001/55.7007/55.7601 → 47.4513/47.5285/47.5595 (14.67%) | 55.7977/55.8351/55.8852 → 47.456/47.4983/47.5912 (14.93%) |
+| ConvNeXtTiny-0s | 70.0929/70.0979/70.0999 → 59.9626/59.9733/59.9776 (14.44%) | 70.1821/70.1968/70.3121 → 59.9767/60.03/60.0553 (14.48%) |
+| ConvNeXtTiny-1s | 65.1604/65.1893/65.1927 → 53.6514/53.6572/53.706 (17.69%) | 65.0241/65.0961/65.1497 → 53.7544/53.833/54.2184 (17.3%) |
+
+Profil M2 `F8.7-fold3prof` po A/B, 03:02:58–03:03:40 UTC. RTX 4090, Ryzen 9 9950X, `nproc 13`, `360c9a3 + uncommitted changes`. Nsight Systems i `--profile m2 --nvtx`, po 30 kroków. Bez AMP off → on na krok 928 → 599 uruchomień, suma czasów kerneli 4,333 → 4,000 ms, kategoria im2col/col2im na hoście 1,154 → 0,834 ms. Z AMP 1055 → 726, 4,276 → 4,091 ms i 1,180 → 0,824 ms.
+
+**Weryfikacja lokalna**, GTX 1060, Intel Core i5-4460, `360c9a3 + uncommitted changes`. Pierwszy quick samego pliku GPU miał 120 passed i pusty wybór CPU (kod 1). Quick `tests/core tests/nn/layers --gpu --slow` z oboma kandydatami 9777 + 16 CPU, 9626 GPU. Po odrzuceniu im2col i dodaniu testu kolejności akumulacji 9777 + 16 CPU, 9628 GPU, 0 failed/skipped/xfailed. Ruff 9 bez zmian. `compare.py 5684988 --device gpu` z wyłączonymi kernelami, bitowo równe okna z dylatacją i sploty 1D–3D z gradientami. `mutate.py --gpu` wykrył 6/6. `test_window_grid[2-float16]` wykrył zamianę kroków osi, dopuszczenie w = OW (z zawinięciem dla bezpieczeństwa odczytu), pominięcie dylatacji, zaokrąglanie sumy po każdym dodaniu do float16 i przesunięcie indeksu próbki. `test_depthwise_graph_keeps_one_column_buffer` wykrył dodatkową kopię w grafie.
+
+**Krok 9, D-259**. `530f2a9 (clean)`. Lokalnie Intel Core i5-4460, `check.py quick tests --slow -n 4`, 21 913 szybkich i 157 wolnych CPU passed, 422 s. Ruff 9 bez zmian. RunPod `viswpdg8g4zf9r`, RTX 4090, Ryzen 9 9950X, `nproc 13`, `F8.7-s3verify`, domyślne przykłady z `--device gpu`, kernele włączone.
+
+| Przebieg | UTC | Wynik |
+|---|---|---|
+| M2 | 03:04:32–03:05:01 | accuracy 82,23%, strata 0,564343 |
+| M2 z AMP | 03:05:01–03:05:27 | accuracy 82,17%, strata 0,579756 |
+| M3 | 03:05:27–03:05:54 | strata walidacyjna 1,523123 |
+| M3 z AMP | 03:05:54–03:06:26 | strata walidacyjna 1,533733 |
+| `pytest -m gpu -q` | 03:06:26–03:09:44 | 13 372 passed, 22 092 deselected, 71 ostrzeżeń, 192,27 s |
+
+Progi M2 ≥70% i M3 ≤1,9 spełnione w obu trybach. CPU i GPU 0 failed/skipped/xfailed. Bez nowych K, Z i Q, poziomy modułów bez zmian. Wszystkie zadania zakończone, pod RUNNING pozostawiony właścicielowi (D-090). Pełne testy GPU i A/B na GTX 1060 oraz lokalny `check.py full --sequential` czekają na F8.7-C (D-259, D-271). Plan w realizacji, następna sesja E to 4, kroki 10–13.
 
 ### F8.7 E, sesja 2 — krok 6 (2026-12-30)
 
@@ -1437,6 +1524,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- **F8.7 E, sesja 2**, `79ef0e0 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 349 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - F8.7-C kroku 4a, `check.py full --sequential` na czystym klonie `82ea9b4 + uncommitted changes` (tylko nowy test, bez kandydata kroku 5), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 284 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 631 s.
 - F8.7 E, sesja 2, krok 5 przed stopem, `2437751 + uncommitted changes`, `quick`, Intel Core i5-4460 i GTX 1060. CPU 1534, wolne CPU 16, GPU 493 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - F8.9a K-1010, `9359015` (`aa22d66 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 276 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 511 s.
@@ -2080,7 +2168,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-264 | 2026-12-27 | F7.5a, Claude Code | Niepilna, nie blokuje F7.6. **K-928 i K-929:** w `Parameter` i `Tensor` rzutować wczytany gradient na typ wagi i odrzucać stratne rzutowanie danych tą samą regułą „same_kind” co bufory. Zmiana w `core/`, niesprawdzona. Rekomendacja: dołączyć do najbliższego N w rdzeniu (szkic F8, obok K-764 i K-852). | przyjęta (właściciel, 2026-12-27, D-216) → szkic F8, razem z K-764 i K-852, wdrożona w F8.1 |
 | Z-268 | 2026-12-27 | F7.9N, Claude Code | Niepilna. **T5 według publikacji:** względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model (T5-3B i 11B). Dziś są to opisane odstępstwa. Wymaga zmian w `MultiHeadAttention`. Rekomendacja: zostawić, dopóki nie będą potrzebne gotowe wagi T5. | przyjęta (właściciel, 2026-12-27, D-224) → odłożona, notatka w szkicu F8; F7.18: notatka w opisie F8 bez zadania |
 | Z-277 | 2026-12-27 | F7.10, Claude Code | **Przykład, który pisze spójne zdania.** Próbki GPT-2 z F7.10 mają poprawne słowa i układ dialogu, ale zdania bez sensu, co przy 0,8 mln parametrów, znakach i Tiny Shakespeare jest oczekiwane. TinyStories z tokenami BPE i modelem kilku milionów parametrów daje według publikacji spójne historie. | przyjęta (właściciel, 2026-12-27, D-227) → szkic F8; F7.18: F8.14 |
-| Z-278 | 2026-12-27 | F7.10a, Claude Code | Niepilna. **Pamięć konwolucji grupowych.** Po F7.10a `reshape` w `ConvND.forward` kopiuje kolumny im2col, a graf trzyma obie kopie. Pojedyncza warstwa depthwise 7×7 potrzebuje 190 MB zamiast 76 MB, choć całe modele (ConvNeXt-T, MobileNetV2, ResNeXt-50) zużywają mniej niż przedtem. Jeden węzeł łączący im2col z podziałem na grupy usunąłby kopię i trochę czasu. Rekomendacja: zrobić, gdy zabraknie pamięci przy obrazach 224×224, inaczej zostawić prostszy kod. | przyjęta w zmienionej formie (właściciel, 2026-12-28, D-249) → część [PLAN] kerneli F8.7, bez osobnego zadania |
+| Z-278 | 2026-12-27 | F7.10a, Claude Code | Niepilna. **Pamięć konwolucji grupowych.** Po F7.10a `reshape` w `ConvND.forward` kopiuje kolumny im2col, a graf trzyma obie kopie. Pojedyncza warstwa depthwise 7×7 potrzebuje 190 MB zamiast 76 MB, choć całe modele (ConvNeXt-T, MobileNetV2, ResNeXt-50) zużywają mniej niż przedtem. Jeden węzeł łączący im2col z podziałem na grupy usunąłby kopię i trochę czasu. Rekomendacja: zrobić, gdy zabraknie pamięci przy obrazach 224×224, inaczej zostawić prostszy kod. | wdrożona w F8.7 E, krok 7, `360c9a3` (D-249) |
 | Z-281 | 2026-12-27 | F7.11, Codex | **Docelowy rozmiar w `ops.upsample`.** Dziś jeden całkowity mnożnik obu osi nie wystarcza do powiększenia np. 3×4 → 7×9. Proponuję opcjonalne `size=(H, W)` z testami wyniku i gradientów wobec `torch.nn.functional.interpolate` na CPU i GPU, także dla wymiaru 1. Wtedy `segmentation/deeplab.py` może zastąpić lokalną interpolację po osiach jednym wywołaniem. | przyjęta (właściciel, 2026-12-27, D-231) → szkic F8 (małe T+N dla rdzenia), wdrożona w F8.1 |
 | Z-291 | 2026-12-28 | F7.16N, Codex | Niepilna. Włączyć do F8 pomijanie gradientów zamrożonych wag przy zachowaniu D-126. Pomiar w §1 pokazuje skrócenie kroku GPT-2 z LoRA o 18–22% i ResNet-18 z uczoną głowicą o 44–59%. Sprawdzić gradienty wejścia i wcześniejszych warstw, aliasy oraz odmrażanie. | przyjęta (właściciel, 2026-12-28) → szkic F8 (D-246); F7.18: F8.3. Wdrożone w F8.3 (D-252). |
 | Z-294 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Procesor hosta poda w wynikach.** Pod z F7.18 ma AMD EPYC 7352 (2,3 GHz), a wcześniejsze Ryzen 9 7950X, więc kroki zależne od hosta (M3, M2) trwają 2,2–2,5× dłużej przy tej samej karcie. A/B na jednym podzie wykluczyło regresję. `remote_gpu.py check` ma wypisywać model procesora i `nproc`, a STATUS.md podawać je przy każdym czasie z GPU. | przyjęta (właściciel, 2026-12-28, D-249) → wdrożona w F8.0 |
