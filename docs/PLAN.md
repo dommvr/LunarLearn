@@ -1318,7 +1318,7 @@ Kontrola czułości: kolejność z `os.listdir`, pominięta część testowa, et
 
 #### F8.7 — własne kernele CUDA [PLAN]
 
-Plan powstaje w `docs/plans/F8.7.md`. Sesje E wykonuje Codex z effortem z pliku planu, na podzie RTX 4090. Po każdej sesji przegląd F8.7-C.
+Plan powstaje w `docs/plans/F8.7.md`. Sesje E wykonuje Codex z effortem z pliku planu, na podzie RTX 4090. Po każdej sesji przegląd F8.7-C, z wyjątkiem kroków 5 i 6 sesji 2, które sprawdza wspólny przegląd po sesji 3 (D-271).
 
 ##### F8.7-P — plan
 
@@ -1367,6 +1367,10 @@ Przegląd krzyżowy zadania F8.7 (kernele CUDA) na gałęzi rework. Zmiany napis
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
 Przeczytaj wstęp „Faza F8” w §6, opis F8.7 w §4 i cały plan docs/plans/F8.7.md. Zakres: ostatnia wykonana sesja planu. Ustal ją po odhaczonych krokach,
 a jej commity znajdź przez `git log --oneline --grep="^F8.7:"`. Jeśli odhaczone są wszystkie sesje — sprawdź całe zadanie i kryterium ukończenia.
+Do zakresu dolicz odhaczone kroki, których nie objął żaden wcześniejszy przegląd F8.7-C (sekcje „Przegląd F8.7-C” w STATUS.md).
+Przegląd po sesji 3 obejmuje więc także kroki 5 i 6 sesji 2 (D-271): commity `79ef0e0` i `b800969` oraz rewizję planu `da8db22`. Dla kroku 5 sprawdź zakres kernela i decyzję D9 z D-270,
+grupy z jedną wartością (Z-311) i BatchNorm na wersji podstawowej (K-1011). Uwagi i uszkodzenia podaj osobno dla sesji 2 i 3. Kontrola pełna i A/B na końcowym kodzie są wspólne.
+Gdy A/B pokaże spowolnienie albo test pada, ustal, która sesja je wprowadziła, porównując `b800969` z końcowym kodem.
 
 Oprócz punktów szablonu sprawdź:
 1. Kernele na losowych kształtach (także rozmiary niepodzielne przez rozmiar bloku, puste osie, wartości skrajne i NaN) wobec wersji podstawowej, forward i backward, float16, float32 i float64.
@@ -1951,3 +1955,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | F8.8-C: Z-308. F8.9 obejmuje też K-1007 (`rpn.eval()` w uczonym Faster R-CNN) i K-1008 (komentarz i docstring), jako pierwsze w kolejności i w osobnych commitach. Bez nowych zadań. | Właściciel przyjął Z-308 (D-266). F8.9 to najbliższe T+N bez poda i i tak uruchamia pełną kontrolę. |
 | 2026-12-30 | F8.9-C: Z-309. Nowe F8.9a (T+N, K-1009, K-1010) po F8.9 i przed F8.10 E, z opcjonalnym przeglądem F8.9a-C. | Właściciel przyjął Z-309 (D-267). F8.9 jest zamknięte, a żadne inne zadanie przed F8.10 E nie zmienia `checkpoint`. |
 | 2026-12-30 | F8.7-C kroku 4a: Z-311 i Z-312. Krok 5 planu F8.7 prowadzi grupy z jedną wartością wersją podstawową. Prompt F8.7-C mierzy każdy model i tryb AMP w osobnym procesie. F8.15 bada przyczynę K-1012. | Właściciel przyjął propozycje (D-269). |
+| 2026-12-30 | Jeden przegląd F8.7-C po sesji 3 obejmuje też kroki 5 i 6 sesji 2. Prompt F8.7-C dolicza odhaczone kroki, których nie sprawdził wcześniejszy przegląd. | Polecenie właściciela (D-271), żeby nie robić dwóch osobnych przeglądów. |
