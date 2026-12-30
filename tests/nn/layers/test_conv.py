@@ -382,3 +382,19 @@ def test_conv_autocast_matches_torch(lunar, gpu, monkeypatch, cls, kernel, optio
     for tensor, ref in ((x, ref_x), (layer.W, ref_w)):
         assert tensor.grad.dtype == np.float32
         assert_close_torch(tensor.grad, ref.grad.reshape(tensor.shape), rtol=5e-3, atol=0.02)
+
+
+@pytest.mark.gpu
+def test_depthwise_graph_keeps_one_column_buffer(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    layer = Conv2D(96, 7, groups=96, padding=3)
+    layer.initialize((96, 28, 28))
+    x = Tensor(gpu.ones((4, 96, 28, 28), dtype="float32"), requires_grad=True)
+    column_bytes = 49 * x.data.nbytes
+    # Isolate live graph allocations from cached blocks and previous tests.
+    pool = gpu.cuda.MemoryPool()
+    with gpu.cuda.using_allocator(pool.malloc):
+        y = layer(x)
+        assert y.shape == x.shape
+        assert pool.used_bytes() < 1.5 * column_bytes

@@ -176,16 +176,14 @@ class ConvND(BaseLayer):
 
         A_pad = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad), mode='constant')
 
-        # The channel changes slowest in the rows of X_col, so the rows of one group are
-        # adjacent. A reshape separates the groups, and one batched product replaces a
-        # Python loop with its own im2col, product and transpose for every group.
-        X_col = ops.im2col(A_pad, self.kernel_size, self.strides, self.dilation, groups=1)
-        # X_col: (C_in * prod(k), positions * m)
         G, Cout_g = W.shape[:2]
         if G == 1:
+            X_col = ops.im2col(A_pad, self.kernel_size, self.strides, self.dilation)
             Z_col = ops.matmul(W.reshape(Cout_g, -1), X_col)    # (filters, positions * m)
         else:
-            X_col = X_col.reshape(G, -1, X_col.shape[1])        # (G, Cin_g * prod(k), positions * m)
+            # Channel-major rows already form (G, Cin_g * prod(k), positions * m).
+            X_col = ops.dispatch_amp("im2col", ops._im2col_impl, A_pad, self.kernel_size,
+                                     self.strides, dilation=self.dilation, split_groups=G)
             Z_col = ops.matmul(W.reshape(G, Cout_g, -1), X_col)  # (G, Cout_g, positions * m)
             Z_col = Z_col.reshape(self.filters, -1)             # (filters, positions * m)
 

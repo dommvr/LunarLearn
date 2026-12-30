@@ -3279,11 +3279,18 @@ def searchsorted(sorted_sequence: Tensor, values: Tensor, side: str = "left") ->
     """
     return dispatch_amp("searchsorted", _searchsorted_impl, sorted_sequence, values, side=side)
 
-def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
+def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1,
+                 split_groups: int = 1) -> Tensor:
+    """Optionally expose adjacent channel groups before the columns enter the graph."""
     from lunarlearn.core.tensor.utils import im2col, col2im
     X = ensure_tensor(X)
     kernel_size, s, dilation = map(_own_sequence, (kernel_size, s, dilation))
     data = im2col(X.data, kernel_size, s, dilation, groups)
+    column_shape = data.shape
+    if split_groups > 1:
+        # Only this node owns the fresh buffer. Tensor.reshape would keep a second copy.
+        rows, positions = column_shape
+        data = data.reshape(split_groups, rows // split_groups, positions)
     out = Tensor._from_result(data, X.dtype)
     out.is_leaf = False
     out.grad_fn = "im2col"
@@ -3294,7 +3301,8 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
         if not X.requires_grad:
             return
         
-        # Gradient w.r.t. input X comes from col2im of upstream gradient
+        if split_groups > 1:
+            grad_out = grad_out.reshape(column_shape)
         dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
         X._accumulate_grad(dX)
 
