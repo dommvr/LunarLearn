@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-30 — przegląd F8.7-C kroku 4a, bez poważnych uwag, przyjęte Z-311 i Z-312 (D-269). Następna jest rewizja F8.7 P po zatrzymaniu sesji 2.
+Ostatnia aktualizacja: 2026-12-30 — wspólny przegląd F8.7-C sesji 2 i 3, bez poważnych uwag. Nowe K-1013 i Z-313. Następna jest sesja 4 F8.7 E.
 
 ---
 
@@ -14,9 +14,44 @@ Ostatnia aktualizacja: 2026-12-30 — przegląd F8.7-C kroku 4a, bez poważnych 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.7-C** (Claude Code), wspólny przegląd kroków 5–6 sesji 2 i 7–9 sesji 3 (D-271). Potem F8.7 E, sesja 4. Krok 4a już sprawdzony. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7 E, sesja 4** (Codex · xhigh, pod RTX 4090), kroki 10–13. Sesje 1–3 sprawdzone w F8.7-C. Z-313 czeka na decyzję właściciela. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **F8.7 E, sesja 3**, `530f2a9 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 372 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. **Ostatni komplet lokalny** F8.7-C kroku 4a, `check.py full --sequential` na czystym klonie `82ea9b4 + uncommitted changes` (tylko nowy test, bez kandydata kroku 5), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 284 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 631 s. |
+| Testy | **Ostatni komplet**: F8.7-C po sesji 3, `check.py full --sequential`, `ac0e801 + uncommitted changes` (tylko nowe testy), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 363 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 670 s. |
+
+### Przegląd F8.7-C, sesje 2 (kroki 5–6) i 3 (kroki 7–9) (2026-12-30)
+
+Claude Code, D-271. Zakres: `da8db22`, `79ef0e0`, `b800969`, `360c9a3`, `530f2a9`, `ac0e801`, autor Codex. Intel Core i5-4460 i GTX 1060, bez poda. Poważnych uwag brak.
+
+**Sesja 2, normalizacja**
+- **Kernel wobec wersji podstawowej.** 6000 losowych wywołań `_affine_normalize` z backwardem: 1–4 osie, także puste, float16, float32 i float64, różne osie i układy pamięci, NaN, ±inf, wartości bardzo duże i małe, stałe grupy. Kernel użyty w 2388. Wersja podstawowa poza zakresem kernela bitowo ta sama, wzorce wartości nieskończonych identyczne.
+  28 różnic ponad tolerancję, tylko w gradiencie wejścia float32. Największa w każdej grupie przypadków wystąpiła przy epsilon 1e-12 i niemal stałych albo bardzo małych danych. Tam wobec wzoru w float64 obie wersje mają błąd tego samego rzędu.
+- **Decyzje D-270, Z-311 i K-1011** wdrożone zgodnie z planem. BatchNorm, krotki osi, puste tablice i grupy z jedną wartością idą wersją podstawową w obu kierunkach, a backward używa wyboru z forwardu.
+- **K-1013 (drobne).** `epsilon` warstwy podmieniony na tablicę CuPy zgłasza błąd z kernelem, a bez niego działa. Ten sam wzorzec co K-1003. Propozycja Z-313.
+- **Czułość.** 14 uszkodzeń, testy autora wykryły 11. Niewykryte: brak sprawdzenia typu parametrów, błędna zwracana wariancja, fabryka bez `cache`.
+
+**Sesja 3, okna i grupy**
+- **col2im wobec wersji podstawowej.** 4000 losowych przypadków, jądra 1–7, kroki 1–5, dylatacje 1–3, float16, float32 i float64, puste osie, NaN, ±inf i przepełnienie float16. Kernel użyty w 3809. Wszystko bitowo zgodne, także komunikaty błędów. Splot transponowany i grupowy z AMP i bez też bitowo zgodne.
+- **Z-278.** Test autora wykrywa dodatkową kopię kolumn. Odrzucenie im2col zgodne z D9, źródło kandydata jest w §7 planu.
+- **Czułość.** 16 uszkodzeń, testy autora wykryły 12. Niewykryte: dylatacja kolumn wzięta z wierszy, brak sprawdzenia liczby kolumn (kernel czytałby wtedy poza tablicą), fabryka bez `cache`. Czwarte, pominięcie `dispatch_amp` w splocie grupowym, jest równoważne, bo wejście z `ops.pad` ma już float16.
+
+**Wspólne**
+- **Przełącznik.** Wyłączony daje bitowo wyniki i gradienty z `5684988` (11 warstw, float32 bez AMP i z AMP, float64, CPU i GPU). Import, forward i backward bez CuPy działają. Import i `use_gpu()` nie budują żadnego kernela.
+- **Zakres i pomiary autora.** Zmiany mieszczą się w planie, odstępstwa są w §7, publiczne API bez zmian, opisy commitów poprawne. W każdej tabeli off i on pochodzą z tej samej karty i hosta. Nie znaleziono łatwego zysku w zakresie.
+- **Dopisane testy** (`tests/core/backend/test_kernels.py`, 11 przypadków GPU): `test_kernels_are_built_once`, `test_normalization_mixed_dtypes_use_reference_path`, `test_normalization_returns_population_statistics`, `test_fold_uses_each_axis_setting`, `test_fold_rejects_a_wrong_column_count`. Wykrywają wszystkie sześć nierównoważnych uszkodzeń.
+
+**A/B na GTX 1060**, i5-4460, `ac0e801 + uncommitted changes` (tylko testy), 03:30–03:36 UTC. Pięć par osobnych procesów off → on, każdy model i tryb AMP osobno. Q1/mediana/Q3 z median procesów w ms. Przedziały rozłączne i żaden krok nie zwolnił, więc bez drugiej serii.
+
+| Krok | off | on | Zmiana |
+|---|---|---|---|
+| M2 | 84,47/85,27/85,85 | 74,80/75,24/76,74 | −11,8% |
+| M2 AMP | 96,51/98,63/98,82 | 88,40/90,67/92,55 | −8,1% |
+| M3 | 143,26/146,34/151,79 | 117,77/118,04/119,95 | −19,3% |
+| M3 AMP | 177,42/178,90/182,21 | 146,66/151,78/151,97 | −15,2% |
+
+Czasy off są wyższe niż w przeglądzie kroku 4a (M2 68,50, M3 118,25 ms). To nie regresja biblioteki: naprzemienny pomiar `82ea9b4` i `ac0e801` bez AMP (4 procesy na wersję, 20 kroków) daje off M2 80,34 i 80,34, M3 139,09 i 140,14 ms.
+Z kernelami M2 72,32 → 73,73 ms (+1,9%, zakresy procesów się nakładają), M3 117,35 → 115,95 ms (−1,2%). **Na GTX 1060 sesje 2 i 3 nie dają więc mierzalnego zysku całego kroku**, widoczny zysk pochodzi z Adama. O pozostawieniu kerneli decyduje RTX 4090 (D9), a próg 3% nie jest przekroczony.
+
+`compare.py 82ea9b4 HEAD`, GTX 1060, jedna seria po 5 procesów: LayerNorm 64×128×128 z backwardem 1,906 → 1,239 ms (−35,0%, `clear`). Depthwise 7×7 8×96×28×28 z backwardem 16,18 → 13,69 ms, col2im 128×32 jądro 3 1,215 → 1,242 ms i 8×96 jądro 7 3,527 → 3,120 ms, wszystkie trzy NOT CLEAR. Splot i col2im bitowo równe.
 
 ### F8.7 E, sesja 3 — kroki 7–9 (2026-12-30)
 
@@ -1524,6 +1559,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- **F8.7 E, sesja 3**, `530f2a9 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 372 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - **F8.7 E, sesja 2**, `79ef0e0 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 349 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - F8.7-C kroku 4a, `check.py full --sequential` na czystym klonie `82ea9b4 + uncommitted changes` (tylko nowy test, bez kandydata kroku 5), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 284 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 631 s.
 - F8.7 E, sesja 2, krok 5 przed stopem, `2437751 + uncommitted changes`, `quick`, Intel Core i5-4460 i GTX 1060. CPU 1534, wolne CPU 16, GPU 493 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
@@ -2122,6 +2158,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1010 | naprawione w F8.9a (commit z wpisem) (Z-309, D-267) | `core/tensor/utils.py:361` (`_checkpoint_forward`) | F8.9-C, CPU i GTX 1060, drobne. Funkcja `ActivationHook` zwraca liczbę zamiast `Tensor` (np. `0.0`, gdy nie ma czego karać): w segmencie `AttributeError: 'float' object has no attribute 'requires_grad'`, bez `checkpoint` działa. Docstring wymaga `Tensor`, więc wystarczy czytelny błąd albo zamiana liczby na stały `Tensor`. |
 | K-1011 | naprawione w F8.7 E, krok 5 (D-270), M2 krótszy o 12,33–14,53% | `nn/layers/_normalization.py:50,68`, `core/backend/kernels.py:84,110` | Redukcje BatchNorm po osiach (0, 2, 3) w wariancie z kernelami wydłużają krok M2 o 31,6–43,3% na RTX 4090. Dwie zgodne serie, oba tryby AMP, tabela w §1. Stop według §5 planu i D-259. Z-310. |
 | K-1012 | otwarte, narzędzie, drobne | `scripts/benchmark.py`, `--models m2 m3` | F8.7-C, GTX 1060, i5-4460. M3 liczony po M2 w tym samym procesie trwa ok. 353 ms (AMP 441 ms), a w osobnym 118 ms (AMP 141 ms), bez kerneli. Z kernelami tak samo. Sam M3 ma podobny czas na `fbdf374` i `82ea9b4`, więc to nie nowa regresja. Przyczyna niezbadana. Zaniża to względny zysk M3 na tej karcie. Na RTX 4090 nie sprawdzano. Z-312. |
+| K-1013 | otwarte, drobne | `nn/layers/_normalization.py:55`, `core/backend/kernels.py:88` | F8.7-C, GTX 1060, skutek `79ef0e0`. `layer.epsilon` podmieniony na tablicę CuPy: dla float64 przy wagach float32 `TypeError: Type is mismatched. eps`, dla float32 błąd kompilacji kernela (`identifier "eps" is undefined`). `usable` nie sprawdza `epsilon`, a D5 wymaga cichego powrotu. Wersja podstawowa działa. Konstruktor zamienia `epsilon` na `float`, więc dotyczy tylko ręcznego przypisania. Z-313. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -2189,3 +2226,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-310 | 2026-12-30 | F8.7 E, Codex | **pilna** (K-1011). W rewizji P ograniczyć kandydata do redukcji po ostatniej osi, zachować podstawowy BatchNorm w obu kierunkach i powtórzyć A/B. Doprecyzować agregację zysków D9 po kształtach LayerNorm i moment sprawdzania progu stopu dla całego kroku względem odrzucania kandydatów. | wdrożona w F8.7, krok 5 (D-268, Q-59, D-270) |
 | Z-311 | 2026-12-30 | F8.7-C, Claude Code | **pilna** (rewizja F8.7 P, krok 5). Gradient wejścia w kandydacie `_normalize_grad_kernel` dla grupy z jedną wartością wynosi do 7,9e-5 zamiast 0 w float32, czyli ponad tolerancję planu (atol 1e-5). Prawdopodobna przyczyna (niesprawdzona): kompilator łączy `grad * scale - avg` w FMA, a resztę zaokrąglenia mnoży `inv_std` ≈ 316. Dla `n == 1` użyć wersji podstawowej i dopisać test z losowymi wartościami dla takiej grupy. Obecny przypadek `singleton` tego nie wykrył. | wdrożona w F8.7, krok 5 (D-269, D-270) |
 | Z-312 | 2026-12-30 | F8.7-C, Claude Code | **K-1012.** W A/B na GTX 1060 uruchamiać każdy model i tryb AMP w osobnym procesie (zapis w prompcie F8.7-C). Przyczynę zbadać w osobnym małym S albo w F8.15. | przyjęta (właściciel, 2026-12-30, D-269) → prompt F8.7-C, przyczyna w F8.15 |
+| Z-313 | 2026-12-30 | F8.7-C, Claude Code | **K-1013 na początku sesji 4 F8.7**, mały osobny commit. Gdy `epsilon` jest tablicą, `_affine_normalize` wybiera wersję podstawową, jak Adam po K-1003. Test GPU dla float32 i float64 wobec wersji podstawowej. Przy okazji ujednolicić nazwę kernela `lunar_col2im` z pozostałymi (`lunarlearn_…`). | do decyzji właściciela |

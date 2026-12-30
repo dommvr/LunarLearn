@@ -9,6 +9,7 @@ import torch
 from lunarlearn.amp import amp
 from lunarlearn.core.backend import kernels
 from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, GroupNorm, InstanceNorm, LayerNorm
+from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
 from lunarlearn.nn.optim.schedulers import CosineAnnealing
 from tests.helpers import assert_close_torch, to_torch
@@ -525,3 +526,66 @@ def test_window_switch_and_adjoint(lunar, gpu, monkeypatch, mixed):
     assert_close_torch(pooled, expected)
     assert_close_torch(x.grad, ref.grad)
     assert calls == ["fold"]
+
+
+@pytest.mark.parametrize("factory", [
+    "_variance_kernel", "_normalize_kernel", "_projection_kernel", "_normalize_grad_kernel", "_col2im_kernel",
+])
+def test_kernels_are_built_once(gpu, factory):
+    build = getattr(kernels, factory)
+    assert build() is build()
+
+
+def test_normalization_mixed_dtypes_use_reference_path(lunar, gpu):
+    # The kernels take one dtype. Float64 inputs with float32 parameters must fall back.
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    rng = np.random.default_rng(42)
+    values, upstream = rng.normal(size=(2, 3, 5, 4))
+    layer = LayerNorm()
+    layer.initialize(values.shape)
+    layer.W.data[...] = gpu.asarray([0.5, -2, 1.5, 3])
+    x = lunar.Tensor(values, dtype="float64", requires_grad=True)
+    y = layer(x)
+    y.backward(gpu.asarray(upstream))
+    ref = to_torch(values, requires_grad=True)
+    weight = torch.tensor([0.5, -2, 1.5, 3], dtype=torch.float64)
+    expected = torch.nn.functional.layer_norm(ref, (4,), weight, eps=1e-5)
+    expected.backward(to_torch(upstream))
+    assert y.dtype == x.grad.dtype == np.float64
+    assert_close_torch(y, expected)
+    assert_close_torch(x.grad, ref.grad)
+
+
+def test_normalization_returns_population_statistics(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    values = np.random.default_rng(42).normal(size=(3, 5)) + 2
+    _, mean, var = _affine_normalize(lunar.Tensor(values), lunar.Tensor(np.ones(5)),
+                                     lunar.Tensor(np.zeros(5)), 0.1, axis=-1)
+    assert_close_torch(mean, to_torch(values.mean(-1, keepdims=True)))
+    assert_close_torch(var, to_torch(values.var(-1, keepdims=True)))
+
+
+@pytest.mark.parametrize("stride, dilation", [((2, 1), (1, 3)), ((1, 3), (3, 1)), ((3, 2), (2, 3))])
+def test_fold_uses_each_axis_setting(lunar, gpu, stride, dilation):
+    # Different settings per axis expose rows that use the column step, or the reverse.
+    from lunarlearn.core.tensor import utils
+
+    lunar.use_gpu(warmup=False)
+    shape, kernel = (2, 3, 13, 15), (3, 2)
+    options = dict(kernel_size=kernel, stride=stride, dilation=dilation)
+    windows = [(size - d * (k - 1) - 1) // s + 1
+               for size, k, s, d in zip(shape[2:], kernel, stride, dilation, strict=True)]
+    cols = np.random.default_rng(42).normal(size=(18, windows[0] * windows[1] * 2))
+    expected = torch.nn.functional.fold(
+        torch.from_numpy(cols).reshape(18, -1, 2).permute(2, 0, 1), shape[2:], **options)
+    assert_close_torch(utils.col2im(gpu.asarray(cols), shape, kernel, stride, dilation), expected)
+
+
+def test_fold_rejects_a_wrong_column_count(lunar, gpu):
+    # The kernel indexes raw memory, so an inconsistent shape must fail before it.
+    from lunarlearn.core.tensor import utils
+
+    lunar.use_gpu(warmup=False)
+    with pytest.raises(ValueError):
+        utils.col2im(gpu.ones((4, 10)), (1, 1, 4, 4), 2, 1)
