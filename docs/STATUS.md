@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-30 — właściciel przyjął Z-314, wariant A (D-273). F8.10 E pozostaje wstrzymane do rewizji P kroku 4.
+Ostatnia aktualizacja: 2026-12-30 — przegląd F8.10-C kroków 1–3. K-1014 powstało już w kroku 3. F8.10 E pozostaje wstrzymane do rewizji P (D-273).
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-30 — właściciel przyjął Z-314, wariant A (D
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.10 P, rewizja sesji 1** (Claude Code · xhigh, bez poda). K-1014, przyjęta Z-314, wariant A (D-273). Kroki 1–3 zapisane, krok 4 w drzewie roboczym. Po rewizji wznowić krok 4, potem F8.10-C. Z podem F8.7 E, sesja 4 (Codex · xhigh), kroki 9a i 10–13, w tym Z-313 (K-1013, D-272). Nie prowadzić obu planów równolegle. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.10 P, rewizja sesji 1** (Claude Code · xhigh, bez poda). K-1014, przyjęta Z-314, wariant A (D-273). Kroki 1–3 zapisane i po przeglądzie F8.10-C (pomiary i nieudany prototyp w „Przegląd F8.10-C”), krok 4 w drzewie roboczym. Po rewizji wznowić krok 4 (**pilna Z-315**), potem F8.10-C dla kroku 4. Z podem F8.7 E, sesja 4 (Codex · xhigh), kroki 9a i 10–13, w tym Z-313 (K-1013, D-272). Nie prowadzić obu planów równolegle. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatni komplet** F8.10 E krok 3 (`70e4585`), `check.py full` na `43a1074 + uncommitted changes`, i5-4460 i GTX 1060. CPU 22 175, wolne CPU 157, GPU 13 538 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. **Krok 4** (`70e4585 + uncommitted changes`) tylko kontrole częściowe, w tym 3 wolne GPU passed. |
+| Testy | **Ostatni komplet** F8.10-C, `check.py full` na czystej kopii `d519e98 + uncommitted changes` (tylko nowe testy, bez kandydata kroku 4), i5-4460 i GTX 1060. CPU 22 195, wolne CPU 157, GPU 13 558 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 511 s. **Krok 4** (`70e4585 + uncommitted changes`) tylko kontrole częściowe, w tym 3 wolne GPU passed. |
 
 ### F8.10 E, sesja 1, stop w kroku 4 (2026-12-30)
 
@@ -64,6 +64,35 @@ Kandydat kroku 4, GTX 1060, `70e4585 + uncommitted changes`. `quick` obu nowych 
 | 4 | GTX 1060 | 2 | 5,330 → 5,087\* | 34,61 → 35,69 | 25,61 → 25,60 | 18,10 → 17,87 |
 
 Protokół do powtórzenia w rewizji P. Kolejność M1, M2, M3, łańcuch. Float32, bez AMP, `scripts.benchmark.MODELS`, kształty `quick`, `model.train()`, po jednej partii z `data(sizes, 1, "text")`, wejście M3 nadpisane różnymi tokenami 0–31 (2×16). Jeden forward do inicjalizacji, kopia wag. Każdy pomiar od przywrócenia wag, wyczyszczenia stanu Adama i wyzerowania `opt.t`, potem forward, `zero_grad`, CrossEntropy, backward, step. Łańcuch ma dwa liście 4×4 z wartościami 1,001 i 0,999, 100 mnożeń przez drugi liść, sumę i backward. Próbę wstępną bez odtwarzania wag odrzucono, bo kolejne wywołania tego samego modelu dawały różne wyniki. Po kroku 2 nie było dwóch zgodnych przekroczeń `clear`. W kroku 4 oba przekroczenia M3 na CPU spełniają §5. Przyczyna nierozstrzygnięta.
+
+### Przegląd F8.10-C, sesja 1, kroki 1–3 (2026-12-30)
+
+Claude Code, zakres `0eac368`, `43a1074`, `70e4585` (autor Codex). Intel Core i5-4460 i GTX 1060, bez poda. Kroku 4 nie przeglądano jako gotowego, bo nie ma commita. **Matematyka reguł jest poprawna. Jedna poważna uwaga dotyczy czasu (K-1014), dwie drobne błędów na brzegu (K-1015, K-1016).**
+
+- **K-1014 powstaje w kroku 3, nie w kroku 4.** Zacommitowany `70e4585` przekracza próg 3% z §5 planu: M3 na CPU +9,4% i +8,4%, dwa razy `clear`. Krok 3 zapisano bez pomiaru. Tabela niżej.
+- **Losowe grafy.** 600 na CPU i 50 na GTX 1060, float64, 50 operacji i złożeń (na GPU 49), po 4–8 kroków z broadcastem. Pierwszy i drugi rząd oraz (co trzeci graf) trzeci wobec torch: błąd względny najwyżej 2e-14. HVP wobec różnic skończonych gradientu: najwyżej 6e-6. Zero niezgodności.
+- **Wszystkie przypadki rejestru** z zakresu (245 na CPU i tyle samo na GPU, tabela autora bierze zwykle po jednym na operację). Niezgodne tylko trzy rodzaje, wszystkie wyjaśnione: `norm` rzędu 3 i ujemnego (planowany błąd), `norm` z epsilon dla wiersza zer i `power` w zerze, gdzie torch daje NaN, a biblioteka granicę.
+- **Zwykły backward** bitowo równy `1bfc102` na CPU i GTX 1060 (M1, M2, M3, 100 mnożeń, dwie serie).
+- **Brak reguły** (relu, `checkpoint`, własny `unary_op`, `norm` rzędu 3) daje `NotImplementedError` z nazwą, tylko na drodze do wejścia. Bez cichego zera.
+- **Pamięć bez `gc`.** Po backwardzie z karą i po porzuceniu grafu gradientu znikają wszystkie węzły pośrednie.
+- **Zakres.** Zgodny z planem. Zmiana w `scripts/benchmark.py` i wcześniejsza obsługa hooków są w §7. Istniejące testy bez zmian. Opisy commitów poprawne.
+- **Dla F8.12.** `norm(eps=0)` w wierszu samych zer ma drugą pochodną policzoną jak dla r = 1 (torch: NaN). Domyślne `eps=1e-8` nie ma tego problemu.
+- **Czułość.** 39 uszkodzeń na testach autora: 26 detected. Z 13 pozostałych 10 wykrywa nowy plik `tests/core/test_second_order_graphs.py`, 2 (`needed` bez wejść pośrednich, `_unlink` bez reguł) testy kandydata kroku 4 (sprawdzone na drzewie roboczym), a brak `_suspend_casting()` w regułach czeka na testy AMP z kroku 9.
+
+`compare.py 1bfc102 ...`, i5-4460, po 8 procesów na wersję, przypadki autora. Mediany w ms, gwiazdka oznacza `clear`. Maszyna była ok. 9% wolniejsza niż w pomiarach autora, więc porównuj tylko w obrębie wiersza.
+
+| Wersja | Sprzęt | Seria | M1 | M2 | M3 | 100 mnożeń |
+|---|---|---|---|---|---|---|
+| `70e4585` | CPU | 1 | 7,669 → 8,019 | 9,401 → 9,704 | **5,451 → 5,962 (+9,4%)**\* | 4,497 → 4,436 |
+| `70e4585` | CPU | 2 | 8,376 → 7,904 | 9,340 → 9,685 | **5,466 → 5,928 (+8,4%)**\* | 4,523 → 4,608\* |
+| `70e4585` | GTX 1060 | 1 | 5,706 → 5,795 | 37,90 → 36,79 | 26,78 → 27,21 | 19,04 → 19,34 |
+| `70e4585` | GTX 1060 | 2 | 5,674 → 5,708 | 37,26 → 36,61 | 27,11 → 26,49 | 18,63 → 19,31 |
+| prototyp | CPU | 1 | 7,843 → 7,230\* | 9,104 → 9,391 | **5,411 → 5,798 (+7,2%)**\* | 4,437 → 4,618 |
+| prototyp | CPU | 2 | 7,440 → 7,370 | 9,181 → 9,216 | **5,366 → 5,694 (+6,1%)**\* | 4,458 → 4,405 |
+
+Prototyp (poza repo, testy drugiego rzędu przechodzą): `_linear_rule` zwraca jedną funkcję, a `adjoint` i regułę tworzy dopiero przebieg z `create_graph=True`. **To za mało**, bo na każdy węzeł zostają jeszcze `forward`, funkcja opóźniająca i krotka reguł.
+
+Podział M3 na CPU, jedna seria, wszystkie różnice `NOT CLEAR`, więc to tylko wskazówka: krok 2 wobec `1bfc102` forward ze stratą +2,5%, z backwardem −0,5%. Krok 3 wobec kroku 2 forward ze stratą 3,134 → 3,287 ms (+0,15 ms), z backwardem 4,818 → 5,073 ms (+0,26 ms), a z wyłączonym `gc` +0,09 ms. Część kosztu może więc pochodzić z częstszych przebiegów `gc` przy większej liczbie obiektów.
 
 ### Przegląd F8.7-C, sesje 2 (kroki 5–6) i 3 (kroki 7–9) (2026-12-30)
 
@@ -1606,6 +1635,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.10 E krok 3 (`70e4585`), `check.py full` na `43a1074 + uncommitted changes`, i5-4460 i GTX 1060. CPU 22 175, wolne CPU 157, GPU 13 538 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - **Ostatni komplet**: F8.7-C po sesji 3, `check.py full --sequential`, `ac0e801 + uncommitted changes` (tylko nowe testy), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 363 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 670 s.
 - **F8.7 E, sesja 3**, `530f2a9 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 372 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - **F8.7 E, sesja 2**, `79ef0e0 (clean)`, D-259. CPU 21 913, wolne CPU 157, RTX 4090 13 349 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
@@ -2209,7 +2239,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1011 | naprawione w F8.7 E, krok 5 (D-270), M2 krótszy o 12,33–14,53% | `nn/layers/_normalization.py:50,68`, `core/backend/kernels.py:84,110` | Redukcje BatchNorm po osiach (0, 2, 3) w wariancie z kernelami wydłużają krok M2 o 31,6–43,3% na RTX 4090. Dwie zgodne serie, oba tryby AMP, tabela w §1. Stop według §5 planu i D-259. Z-310. |
 | K-1012 | otwarte, narzędzie, drobne | `scripts/benchmark.py`, `--models m2 m3` | F8.7-C, GTX 1060, i5-4460. M3 liczony po M2 w tym samym procesie trwa ok. 353 ms (AMP 441 ms), a w osobnym 118 ms (AMP 141 ms), bez kerneli. Z kernelami tak samo. Sam M3 ma podobny czas na `fbdf374` i `82ea9b4`, więc to nie nowa regresja. Przyczyna niezbadana. Zaniża to względny zysk M3 na tej karcie. Na RTX 4090 nie sprawdzano. Z-312. |
 | K-1013 | otwarte, drobne, F8.7 krok 9a | `nn/layers/_normalization.py:55`, `core/backend/kernels.py:88` | F8.7-C, GTX 1060, skutek `79ef0e0`. `layer.epsilon` podmieniony na tablicę CuPy: dla float64 przy wagach float32 `TypeError: Type is mismatched. eps`, dla float32 błąd kompilacji kernela (`identifier "eps" is undefined`). `usable` nie sprawdza `epsilon`, a D5 wymaga cichego powrotu. Wersja podstawowa działa. Konstruktor zamienia `epsilon` na `float`, więc dotyczy tylko ręcznego przypisania. Z-313. |
-| K-1014 | otwarte, stop w F8.10 E, sesja 1 | `core/tensor/ops.py:282,312`, `core/tensor/tensor.py:1089` (miejsca do sprawdzenia) | Zwykły krok M3 na i5-4460 w kandydacie kroku 4 wobec `1bfc102` wolniejszy o 4,1% i 5,0%, dwa wyniki `clear`. Wartości bitowo zgodne. Koszt rejestracji reguł i przebiegu silnika do rozdzielenia, brak osobnego pomiaru kroku 3. Z-314. |
+| K-1014 | otwarte, stop w F8.10 E, sesja 1 | `core/tensor/ops.py:282,312`, `core/tensor/tensor.py:1089` (miejsca do sprawdzenia) | Zwykły krok M3 na i5-4460 w kandydacie kroku 4 wobec `1bfc102` wolniejszy o 4,1% i 5,0%, dwa wyniki `clear`. Wartości bitowo zgodne. Koszt rejestracji reguł i przebiegu silnika do rozdzielenia, brak osobnego pomiaru kroku 3. Z-314. F8.10-C: regresja jest już w zacommitowanym kroku 3 (`70e4585`), +9,4% i +8,4% `clear`, kroku 2 nie widać. Samo odroczenie `_linear_rule` zostawia +7,2% i +6,1%. Pomiary w „Przegląd F8.10-C”. |
+| K-1015 | otwarte, drobne | `core/tensor/ops.py:317` (`_linear_rule`) | F8.10-C. Trzeci rząd przez operację liniową po ustawieniu `x.requires_grad = False` między przebiegami: `AttributeError: 'NoneType' object has no attribute 'data'`, a wynik powinien istnieć. Przyczyna: `adjoint` woła regułę tablicową, która sprawdza bieżące `requires_grad` rodzica i nic nie dopisuje. Wartości nigdy nie są po cichu złe. Z-315. |
+| K-1016 | otwarte, drobne | `core/autograd.py:32` (`_seed`) | F8.10-C. `grad_outputs=1.0` (liczba Pythona) daje `AttributeError: 'float' object has no attribute 'shape'` zamiast czytelnego błędu. Kontrakt dopuszcza tablicę albo `Tensor`. Z-315. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -2228,7 +2260,7 @@ Przydział po F7.18 (D-249, Z-297):
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`, F7 w `docs/archive/F7.md`.
-Ostatni numer: Z-314.
+Ostatni numer: Z-315.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -2279,3 +2311,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-312 | 2026-12-30 | F8.7-C, Claude Code | **K-1012.** W A/B na GTX 1060 uruchamiać każdy model i tryb AMP w osobnym procesie (zapis w prompcie F8.7-C). Przyczynę zbadać w osobnym małym S albo w F8.15. | przyjęta (właściciel, 2026-12-30, D-269) → prompt F8.7-C, przyczyna w F8.15 |
 | Z-313 | 2026-12-30 | F8.7-C, Claude Code | **K-1013 na początku sesji 4 F8.7**, mały osobny commit. Gdy `epsilon` jest tablicą, `_affine_normalize` wybiera wersję podstawową, jak Adam po K-1003. Test GPU dla float32 i float64 wobec wersji podstawowej. Przy okazji ujednolicić nazwę kernela `lunar_col2im` z pozostałymi (`lunarlearn_…`). | przyjęta (właściciel, 2026-12-30, D-272) → plan F8.7, krok 9a |
 | Z-314 | 2026-12-30 | F8.10 E, Codex | **K-1014, rewizja P przed wznowieniem kroku 4**. Osobno zmierzyć M3 po krokach 2, 3 i 4 oraz podzielić czas na forward i backward. Sprawdzić odroczenie tworzenia domknięć operacji liniowych do przebiegu z grafem. Zachować limit 3%, powtórzyć pomiary wobec `1bfc102`. Warianty w §7 planu, Q-60. | przyjęta (właściciel, 2026-12-30, D-273) → F8.10 P, wariant A |
+| Z-315 | 2026-12-30 | F8.10-C, Claude Code | **pilna** (rewizja F8.10 P i krok 4). (1) W rewizji nie opierać poprawki K-1014 tylko na odroczeniu `_linear_rule`, bo prototyp dalej przekracza 3%. Zmniejszyć liczbę obiektów na węzeł w zwykłym forwardzie i zmierzyć też wpływ `gc`. (2) Mierzyć przed commitem każdy krok, który dodaje reguły w `ops.py`, nie tylko koniec sesji. (3) K-1015 i K-1016 z testami w kroku 4. | pilna |
