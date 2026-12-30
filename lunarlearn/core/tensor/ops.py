@@ -3548,7 +3548,15 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
             dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
         X._accumulate_grad(dX)
 
-    _record_backward(out, _backward, X)
+    def forward(v):
+        with backend.custom_kernels(custom):
+            columns = im2col(v, kernel_size, s, dilation, groups)
+        if split_groups > 1:
+            rows, positions = column_shape
+            return columns.reshape(split_groups, rows // split_groups, positions)
+        return columns
+
+    _record_backward(out, _backward, X, rules=(lambda g, y: _linear_rule(g, y, forward),))
     return _apply_activation_hooks(out, X)
 
 def im2col(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3591,7 +3599,9 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
         dcols = im2col(grad_out, kernel_size, s, dilation, groups)
         cols._accumulate_grad(dcols)
 
-    _record_backward(out, _backward, cols)
+    _record_backward(out, _backward, cols, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: col2im(v, shape, kernel_size, s, dilation, groups)),
+    ))
     return _apply_activation_hooks(out, cols)
 
 def col2im(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3640,7 +3650,12 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
         dX = dX.transpose(perm)
         X._accumulate_grad(dX)
 
-    _record_backward(out, _backward, X)
+    # Flatten the input grid with the batch axis last, independent of the window geometry.
+    def forward(v, shape=out.shape):
+        xp = backend.get_array_module(v)
+        return xp.moveaxis(v, 0, -1).reshape(shape)
+
+    _record_backward(out, _backward, X, rules=(lambda g, y: _linear_rule(g, y, forward),))
     return _apply_activation_hooks(out, X)
 
 def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3689,7 +3704,11 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
         )
         cols._accumulate_grad(dcols)
 
-    _record_backward(out, _backward, cols)
+    _record_backward(out, _backward, cols, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: col2im_transpose(
+            v, X_shape, kernel_size, s, shape, padding, dilation, groups
+        )),
+    ))
     return _apply_activation_hooks(out, cols)
 
 def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -4937,7 +4956,11 @@ def _upsample_impl(a: Tensor, scale_factor=None, mode="bilinear", align_corners=
             grad = _linear_resize(grad, 2, H, scale_factor, align_corners, length=height, backward=True)
         a._accumulate_grad(grad)
 
-    _record_backward(out, _backward, a)
+    def forward(v):
+        output_size = (height, width) if scale_factor is None else None
+        return upsample(v, scale_factor, mode, align_corners, output_size)
+
+    _record_backward(out, _backward, a, rules=(lambda g, y: _linear_rule(g, y, forward),))
     return _apply_activation_hooks(out, a)
 
 def upsample(a: Tensor, scale_factor: int | None = None, mode: str = "bilinear",

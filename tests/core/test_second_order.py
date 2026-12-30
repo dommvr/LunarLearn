@@ -7,8 +7,13 @@ import weakref
 import numpy as np
 import pytest
 import torch
+from torch.nn import functional as F
 
 from lunarlearn.nn.activations import ACTIVATIONS, get_activation
+from lunarlearn.nn.layers.averagepool2d import AveragePool2D
+from lunarlearn.nn.layers.conv_nd import Conv1D, Conv2D, Conv3D
+from lunarlearn.nn.layers.conv_transpose_nd import Conv2DTranspose
+from lunarlearn.nn.layers.maxpool2d import MaxPool2D
 from tests.core import test_ops_a, test_ops_b, test_ops_c, test_ops_d
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
@@ -17,10 +22,7 @@ from tests.helpers import assert_close_torch, check_grad, to_torch
 from tests.nn.activations.test_activations import _REFERENCES, _VALUES
 
 UNSUPPORTED = {"unary_op", "elementwise_op", "renorm", "scatter", "inv", "det", "svd", "solve", "einsum"}
-PENDING = {
-    "im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather", "avg_pool2d",
-    "upsample",
-}
+PENDING = set()
 
 
 def _cases():
@@ -42,6 +44,7 @@ def _cases():
                 "softmax": {"first-axis"},
                 "log_softmax": {"epsilon", "negative-axis"},
                 "focal": {"broadcast-alpha-gamma", "gamma-zero"},
+                "upsample": {"nearest", "half-pixel"},
             }
             if i == 0 or case.name == "broadcast" or case.name in extra.get(spec.name, ()):
                 yield pytest.param(spec, case, id=f"{spec.name}-{case.name}")
@@ -179,6 +182,50 @@ def test_smoothed_cross_entropy(lunar, ops_backend, soft):
     loss = lunar.ops.cross_entropy(x, labels, label_smoothing=.2, ignore_index=None if soft else -100)
     ref = torch.nn.functional.cross_entropy(tx, tlabels, label_smoothing=.2)
     _compare_derivatives(lunar, (loss,), (ref,), _inputs((x, labels)), _inputs((tx, tlabels)))
+
+
+@pytest.mark.parametrize("layer_cls,conv,dim", [
+    (Conv1D, F.conv1d, 1), (Conv2D, F.conv2d, 2), (Conv3D, F.conv3d, 3),
+    (Conv2DTranspose, F.conv_transpose2d, 2),
+])
+@pytest.mark.parametrize("groups", [1, 2, 4])
+def test_convolution_derivatives(lunar, ops_backend, layer_cls, conv, dim, groups):
+    rng = np.random.default_rng(42)
+    x = lunar.Tensor(rng.normal(size=(2, 4, *((4,) * dim))), requires_grad=True)
+    layer = layer_cls(4, 2, strides=2, dilation=2, padding=1, groups=groups)
+    layer.initialize(x.shape[1:])
+    xs = (x, layer.W, layer.b)
+    tx, w, b = txs = tuple(to_torch(t.data, requires_grad=True) for t in xs)
+    for custom in ([False, True] if x.device == "gpu" else [False]):
+        ref = conv(tx, w.flatten(0, 1), b.flatten(), stride=2, padding=1, dilation=2, groups=groups)
+        with ops_backend.custom_kernels(custom):
+            output = layer(x)
+        # A change in the ambient setting must not change the forward geometry.
+        with ops_backend.custom_kernels(not custom):
+            _compare_derivatives(lunar, (output,), (ref,), xs, txs)
+
+
+@pytest.mark.parametrize("pool,reference", [(MaxPool2D, F.max_pool2d), (AveragePool2D, F.avg_pool2d)])
+def test_pooling_derivatives(lunar, ops_backend, pool, reference):
+    x = lunar.Tensor(np.random.default_rng(42).normal(size=(2, 2, 4, 5)), requires_grad=True)
+    tx = to_torch(x, requires_grad=True)
+    for custom in ([False, True] if x.device == "gpu" else [False]):
+        with ops_backend.custom_kernels(custom):
+            output = pool(2, 1, padding=1)(x)
+            _compare_derivatives(lunar, (output,), (reference(tx, 2, 1, 1),), (x,), (tx,))
+
+
+@pytest.mark.gpu
+def test_window_fallback_derivatives(lunar, gpu):
+    from lunarlearn.core.backend import backend
+
+    lunar.use_gpu(warmup=False)
+    with backend.custom_kernels(False):
+        for param in _cases():
+            spec, case = param.values
+            if spec.name in {"im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather",
+                             "upsample", "avg_pool2d"}:
+                test_gradient_of_gradient(lunar, backend, spec, case, np.float32)
 
 
 @pytest.mark.parametrize("spec", [s for s in OPS if s.name in UNSUPPORTED], ids=lambda s: s.name)
