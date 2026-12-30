@@ -210,3 +210,46 @@ def test_adam_array_decay_scale_uses_reference_path(lunar, gpu, monkeypatch):
     param.grad = gpu.zeros_like(param.data)
     AdamW(0.1, weight_decay=0.4).step([param])
     assert_close_torch(param.data, np.array([2.0 * (1 - 0.1 * 0.4 * 0.5)]))
+
+
+@pytest.mark.parametrize("name", ["beta1", "beta2", "epsilon"])
+def test_adam_array_hyperparameter(lunar, gpu, monkeypatch, name):
+    lunar.use_gpu(warmup=False)
+    monkeypatch.setattr(kernels, "adam_step", lambda *args: pytest.fail("Expected the reference path"))
+    results = []
+    for enabled in (False, True):
+        param = lunar.Parameter([2.0, -0.5])
+        param.grad = gpu.ones_like(param.data)
+        opt = Adam(0.1)
+        setattr(opt, name, gpu.asarray(0.25, dtype="float32"))
+        with lunar.custom_kernels(enabled):
+            opt.step([param])
+        results.append((param.data, opt.state[param]["m"], opt.state[param]["v"]))
+    for actual, expected in zip(*results, strict=True):
+        assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.25])
+@pytest.mark.parametrize("array_scale", [False, True])
+def test_adam_device_rate_scale(lunar, gpu, monkeypatch, scale, array_scale):
+    import cupyx
+
+    lunar.use_gpu(warmup=False)
+    param, layer = lunar.Parameter([2.0]), Dense(1)
+    param.grad = gpu.ones_like(param.data)
+    param.lr_scale = gpu.asarray(scale) if array_scale else scale
+    layer.lr_scale = 0.5
+    opt = AdamW(0.1, epsilon=0.25, weight_decay=0.2)
+    get_lr = opt._get_lr
+    calls = []
+
+    def tracked(*args):
+        calls.append(True)
+        return get_lr(*args)
+
+    monkeypatch.setattr(opt, "_get_lr", tracked)
+    with cupyx.allow_synchronize(array_scale):
+        opt.step([{"param": param, "layer": layer}])
+    assert len(calls) == int(array_scale)
+    rate = 0.1 * (0.5 if scale == 1.0 else scale)
+    assert_close_torch(param.data, np.array([2 * (1 - rate * 0.2) - rate / 1.25]))

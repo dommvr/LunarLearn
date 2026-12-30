@@ -11,6 +11,11 @@ def _try_adam_kernel(optimizer, param, layer, state):
     if not kernels.usable(data, grad, state["m"], state["v"]):
         return False
 
+    # Bias correction uses host numbers. Never convert a device array here.
+    if (backend.is_array(optimizer.beta1) or backend.is_array(optimizer.beta2)
+            or backend.is_array(optimizer.epsilon)):
+        return False
+
     # An array decay may require a device read even for the zero check.
     if optimizer.enable_weight_decay and any(
         backend.is_array(getattr(source, "weight_decay", None)) for source in (param, layer, optimizer)
@@ -20,14 +25,19 @@ def _try_adam_kernel(optimizer, param, layer, state):
     if backend.is_array(decay):
         return False
 
-    # Skip a separate GPU multiply by one for the common unscaled global rate.
-    if (param.base_lr is None and getattr(layer, "base_lr", None) is None
-            and param.lr_scale == 1.0 and getattr(layer, "lr_scale", 1.0) == 1.0):
+    # Match _get_lr precedence but fuse the scalar multiply into the update.
+    lr = param.base_lr
+    if lr is None:
+        lr = getattr(layer, "base_lr", None)
+    if lr is None:
         lr = optimizer.learning_rate
-    else:
-        lr = optimizer._get_lr(param, layer)
+    scale = param.lr_scale
+    if layer is not None and not backend.is_array(scale) and scale == 1.0:
+        scale = getattr(layer, "lr_scale", 1.0)
+    if backend.is_array(scale):
+        lr, scale = optimizer._get_lr(param, layer), 1.0
     kernels.adam_step(data, grad, state["m"], state["v"], lr, optimizer.beta1, optimizer.beta2,
-                      optimizer.epsilon, decay, state["step"])
+                      optimizer.epsilon, decay, state["step"], scale)
     return True
 
 

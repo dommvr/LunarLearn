@@ -35,30 +35,33 @@ def _adam_kernel():
 
     return cupy.ElementwiseKernel(
         "T w, T g, T m, T v, L lr, T b1, T b2, T one_minus_b1, T one_minus_b2, "
-        "T c1, T sqrt_c2, T eps, T wd",
+        "T c1, T sqrt_c2, T eps, T wd, T lr_scale",
         "T weight, T first, T second",
         """
         first = b1 * m + one_minus_b1 * g;
         second = b2 * v + one_minus_b2 * (g * g);
+        const auto rate = lr * lr_scale;
         T updated = w;
-        if (wd != 0) updated -= lr * wd * w;
-        weight = updated - (lr / c1) * first / (sqrt(second) / sqrt_c2 + eps);
+        if (wd != 0) updated -= rate * wd * w;
+        weight = updated - (rate / c1) * first / (sqrt(second) / sqrt_c2 + eps);
         """,
         "lunarlearn_adam_step",
     )
 
 
-def adam_step(w, g, m, v, lr, beta1, beta2, epsilon, weight_decay, step):
+def adam_step(w, g, m, v, lr, beta1, beta2, epsilon, weight_decay, step, lr_scale=1.0):
     """Update Adam weights and moments in place on the GPU.
 
     Args:
         w, g, m, v (cupy.ndarray): Weights, gradient and two moments of
             the same shape and dtype (float32 or float64).
-        lr (float or 0-D array): Effective learning rate.
+        lr (float or 0-D array): Base learning rate.
         beta1, beta2 (float): Moment decay rates.
         epsilon (float): Stability term added after the square root.
         weight_decay (float): Decoupled decay applied before the update.
         step (int): One-based update count for this parameter.
+        lr_scale (float): Multiply lr by this factor for both decay and
+            the adaptive update. Defaults to 1.0.
 
     Returns:
         None. The gradient is read only.
@@ -72,4 +75,4 @@ def adam_step(w, g, m, v, lr, beta1, beta2, epsilon, weight_decay, step):
     c1 = 1 - beta1 ** step
     sqrt_c2 = math.sqrt(1 - beta2 ** step)
     _adam_kernel()(w, g, m, v, lr, beta1, beta2, 1 - beta1, 1 - beta2,
-                   c1, sqrt_c2, epsilon, weight_decay, w, m, v)
+                   c1, sqrt_c2, epsilon, weight_decay, lr_scale, w, m, v)
