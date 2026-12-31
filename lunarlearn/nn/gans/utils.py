@@ -90,9 +90,14 @@ def _input_gradient(disc, x, enable_amp):
             # Measurements must leave the loss scaler and pending updates alone.
             return autograd.grad(scores, x)[0]
         with amp._suspend_casting():
+            # Seed each score with S/N. S alone can overflow float16 at 65536.
+            scaled = amp.STATE.active or amp.STATE.loss_scaled
+            if scaled:
+                scores = scores / x.shape[0]
             grad, = autograd.grad(amp.scale_loss(scores), x, create_graph=True)
-            # Remove S before taking the norm, or R1 would grow by S**2.
-            return amp.unscale(grad)
+            # Restore the derivative of the sum in master precision before the norm.
+            grad = amp.unscale(grad)
+            return grad * x.shape[0] if scaled else grad
 
 
 def standard_penalty(disc, real, fake, gamma=10.0, enable_amp=True):

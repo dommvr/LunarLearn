@@ -26,7 +26,6 @@ def test_default_gamma(lunar):
 
 
 @pytest.mark.parametrize("loss", ["vanilla", "hinge", "lsgan"])
-@pytest.mark.xfail(strict=True, reason="D-292")
 def test_non_wasserstein_penalty(lunar, loss):
     with pytest.raises(ValueError, match="wasserstein") as error:
         _gan(loss=loss, gamma_gp=2, mode_gp="standard")
@@ -258,7 +257,6 @@ def test_missing_fake(lunar, dispatch):
 
 
 @pytest.mark.parametrize("changed", ["gamma_gp", "mode_gp", "loss"])
-@pytest.mark.xfail(strict=True, reason="D-292")
 def test_penalty_enabled_later(lunar, changed):
     if changed == "gamma_gp":
         gan = _gan(mode_gp="standard")

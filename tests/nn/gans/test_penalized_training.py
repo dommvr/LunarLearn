@@ -19,10 +19,10 @@ from tests.nn.gans.test_penalties import _torch_penalty
 
 @pytest.mark.parametrize("loss,mixed", [
     ("wasserstein", False),
-    pytest.param("vanilla", False, marks=pytest.mark.xfail(strict=True, reason="D-292")),
-    pytest.param("lsgan", False, marks=pytest.mark.xfail(strict=True, reason="D-292")),
-    pytest.param("hinge", False, marks=pytest.mark.xfail(strict=True, reason="D-292")),
-    pytest.param("vanilla", True, marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="D-292")]),
+    ("vanilla", False),
+    ("lsgan", False),
+    ("hinge", False),
+    pytest.param("vanilla", True, marks=pytest.mark.gpu),
 ])
 def test_r1_steps(lunar, request, monkeypatch, loss, mixed):
     if mixed:
@@ -64,7 +64,6 @@ def test_r1_steps(lunar, request, monkeypatch, loss, mixed):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", ["standard", "r1"])
-@pytest.mark.xfail(strict=True, reason="K-1040")
 def test_large_penalty_scale(lunar, gpu, monkeypatch, mode):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")
