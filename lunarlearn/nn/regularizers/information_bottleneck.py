@@ -19,13 +19,18 @@ class InformationBottleneck(BaseRegularizer):
 
     Args:
         lam (float): KL penalty strength (default: 1e-4).
-        combine_mode (str): Base regularizer mode (default: 'override').
-            The model-level KL term is independent of local weight penalties.
+        combine_mode (str): How Trainer combines layer.regularizer and
+            param.regularizer when this is the only global penalty. With
+            'override' (default) a parameter penalty replaces that of its
+            layer, with 'additive' both count. The KL term is added once per
+            batch in both modes. In a sum the mode of the sum applies.
 
-    Calling the regularizer on a model returns a scalar Tensor with
-    autocast suspended. Missing statistics raise ValueError.
-    Set it with Trainer.regularization(), also as a term of a sum. As the
-    regularizer of a layer or parameter it raises TypeError in Trainer.train.
+    Set it with Trainer.regularization(), alone or as a term of a sum. Trainer
+    then adds the KL term and the local weight penalties, once per weight.
+    Calling the regularizer directly on a model returns only the KL term, a
+    scalar Tensor computed with autocast suspended. Missing statistics raise
+    ValueError. As the regularizer of a layer, container or parameter it raises
+    TypeError in Trainer.train.
 
     The model or layer must expose broadcastable tensors or parameters:
         mu: mean of latent distribution

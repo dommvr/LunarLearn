@@ -10,6 +10,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.regularizers.base_regularizer import _check_penalty_roles
 from lunarlearn.nn.regularizers.composite import CompositeRegularizer
+from lunarlearn.nn.regularizers.information_bottleneck import InformationBottleneck
 from lunarlearn.train.scheduler_manager import SchedulerManager 
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
@@ -30,9 +31,9 @@ def _batch_loss_fn(loss_fn, preds, y, main_loss):
 
 
 def _with_local_penalties(reg):
-    """Treat one batch penalty as a sum with one term (K-1035).
+    """Treat one batch or latent penalty as a sum with one term (K-1035, K-1038).
 
-    batch_loss of a single penalty returns only its own value, while a sum
+    A single penalty of this kind returns only its own value, while a sum
     also visits the weights and adds their layer and parameter penalties.
     The wrapper lives for one call, so Trainer.regularizer and its saved
     state remain those of the penalty set by the user.
@@ -377,9 +378,10 @@ class Trainer:
         layer.regularizer and param.regularizer, once per weight. In the
         'override' combine_mode a local penalty replaces the global weight
         penalty, and a parameter penalty replaces that of its layer. In
-        'additive' mode they add up. A batch penalty is not a weight penalty,
-        so local penalties never replace it. This holds for a single batch
-        penalty and for a sum with other terms.
+        'additive' mode they add up. Batch penalties and InformationBottleneck
+        are not weight penalties, so local penalties never replace them: they
+        count once per batch. This holds for one such penalty and for a sum
+        with other terms.
         """
         self.regularizer = reg
 
@@ -622,6 +624,9 @@ class Trainer:
                                 loss += _with_local_penalties(reg).batch_loss(
                                     self.model, X, y, preds, _batch_loss_fn(self.loss_fn, preds, y, main_loss)
                                 )
+                            elif isinstance(reg, InformationBottleneck):
+                                # Called alone, it returns only the KL term of the model.
+                                loss += _with_local_penalties(reg)(self.model)
                             else:
                                 loss += reg(self.model)
                         # Output penalties of this forward, scaled with the loss (D-127).

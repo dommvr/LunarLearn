@@ -24,7 +24,6 @@ from tests.helpers import assert_close_torch, to_torch
 _LR = 0.125
 _BATCH = 3
 _LAM = 0.2
-_K1038 = pytest.mark.xfail(strict=True, reason="K-1038")
 
 
 class _OwnBottleneck(InformationBottleneck):
@@ -128,13 +127,12 @@ def _check_training(cls, mode, accumulation, local, **tol):
 @pytest.mark.parametrize("cls", [InformationBottleneck, _OwnBottleneck])
 @pytest.mark.parametrize("accumulation", [1, 2])
 @pytest.mark.parametrize("mode", ["override", "additive"])
-@pytest.mark.parametrize("local", [False, pytest.param(True, marks=_K1038)], ids=["global", "local"])
+@pytest.mark.parametrize("local", [False, True], ids=["global", "local"])
 def test_training_matches_torch(lunar, local, mode, accumulation, cls):
     _check_training(cls, mode, accumulation, local, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.gpu
-@_K1038
 def test_training_with_amp_matches_torch(lunar, gpu):
     lunar.use_gpu(warmup=False)
     lunar.set_dtype("float32")
@@ -157,7 +155,6 @@ class _RecordingL2(L2):
         return super().loss(param)
 
 
-@_K1038
 def test_local_penalties_run_once_and_skip_frozen_layers(lunar):
     net = _Encoder()
     net.to_mu.regularizer, net.head.regularizer = _RecordingL2(0.5), _RecordingL2(0.5)
