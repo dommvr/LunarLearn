@@ -37,9 +37,9 @@ class HessianTrace(BaseRegularizer):
         ValueError: If probes is not a positive integer.
 
     Notes:
-        - Each call runs the model once more in the master precision, also under
-          AMP. Side effects of a forward pass happen again, such as a new dropout
-          mask or another update of BatchNorm statistics.
+        - Trainer uses the main predictions of the current forward pass.
+          Only a direct call with (model, loss_fn, X, y) repeats the forward
+          in master precision, including dropout and BatchNorm updates.
         - The gradient of the penalty needs third derivatives of the loss. Each
           probe adds a graph of the gradient and one of its product to memory.
         - It leaves the weights, their gradients and activity penalties unchanged.
@@ -49,12 +49,11 @@ class HessianTrace(BaseRegularizer):
         Laplacian smoothing splines", Communications in Statistics, 1989.
 
     Example:
-        >>> penalty, batch = HessianTrace(lam=1e-3, probes=4), {}
-        >>> trainer.register_hook("on_batch_start", lambda trainer, X, y, **logs: batch.update(X=X, y=y))
-        >>> trainer.regularization(lambda model: penalty(model, loss_fn, **batch))
+        >>> trainer.regularization(HessianTrace(lam=1e-3, probes=4))
         >>> trainer.train(train_loader)
-        >>> trainer.regularization(None)  # A plain function cannot be saved with the trainer.
     """
+    needs_batch = True
+
     def __init__(self, lam: float = 1e-4, epsilon: float = 1e-3, probes: int = 1, with_layer: bool = True):
         super().__init__()
         if not isinstance(probes, Integral) or probes < 1:
@@ -67,8 +66,7 @@ class HessianTrace(BaseRegularizer):
     def loss(self, param):
         """Raise TypeError: the penalty depends on the loss of the whole model."""
         raise TypeError(
-            "HessianTrace penalizes the loss of a model, not single weights. Call it as "
-            "reg(model, loss_fn, X, y), not as layer.regularizer or in a sum of penalties."
+            "HessianTrace needs a batch. Use Trainer.regularization() or reg(model, loss_fn, X, y)."
         )
 
     def _trainable_params(self, model):
@@ -118,10 +116,18 @@ class HessianTrace(BaseRegularizer):
                 "Call as: reg(model, loss_fn, X, y)."
             )
 
+        # This pass repeats the batch, so its activity penalties would count twice.
+        with amp._suspend_casting(), _activity_penalties_paused():
+            return self.batch_loss(model, X, y, model(X), loss_fn)
+
+    def batch_loss(self, model, X, y, preds, loss_fn):
+        """Estimate the scalar trace penalty for loss_fn(preds, y) on batch X.
+
+        preds contains the main predictions (N, ...) of model(X). The
+        Hessian is taken over trainable parameters of model only.
+        """
         with amp._suspend_casting():
-            # This pass repeats the batch, so its activity penalties would count twice.
-            with _activity_penalties_paused():
-                loss = loss_fn(model(X), y)
+            loss = loss_fn(preds, y)
             params = self._trainable_params(model)  # after the forward pass created lazy weights
             acc = Tensor(0.0, dtype=loss.dtype, device=loss.device)
             if not params:

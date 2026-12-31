@@ -10,10 +10,11 @@ class CompositeRegularizer(BaseRegularizer):
     combine_mode ('override' by default or 'additive') controls how local
     penalties apply, once per parameter. Component modes are ignored.
     InformationBottleneck needs a pair of latent statistics, so it contributes
-    once per model, outside the per-weight sum.
+    once per model, outside the per-weight sum. In Trainer, batch penalties
+    also contribute once, independently of local weight overrides.
 
     Args:
-        regularizers (iterable): Weight penalties, constraints or KL terms.
+        regularizers (iterable): Weight penalties, constraints, KL or batch terms.
         combine_mode (str): 'override' (default) or 'additive' for local penalties.
 
     Example:
@@ -31,8 +32,38 @@ class CompositeRegularizer(BaseRegularizer):
             else:
                 self.regularizers.append(r)
 
+    @property
+    def needs_batch(self):
+        """Whether a component requires the current training batch."""
+        return any(getattr(r, "needs_batch", False) for r in self.regularizers)
+
+    @property
+    def needs_input_grad(self):
+        """Whether the forward must track a private copy of the input."""
+        return any(getattr(r, "needs_input_grad", False) for r in self.regularizers)
+
+    @property
+    def _batch_penalty_name(self):
+        """Name the first component that cannot act as a weight penalty."""
+        return next(r._batch_penalty_name for r in self.regularizers if getattr(r, "needs_batch", False))
+
+    def batch_loss(self, model, X, y, preds, loss_fn):
+        """Sum scalar penalties on the main batch (X, y) and predictions preds.
+
+        Use the composite's local override policy once for the ordinary
+        terms and pass the same forward graph to every batch term.
+        """
+        ordinary = [r for r in self.regularizers if not getattr(r, "needs_batch", False)]
+        total = CompositeRegularizer(ordinary, self.combine_mode)(model)
+        for r in self.regularizers:
+            if getattr(r, "needs_batch", False):
+                total = total + r.batch_loss(model, X, y, preds, loss_fn)
+        return total
+
     def _model_loss(self, model):
         """Combine weight penalties with the KL terms for the model's latent pair."""
+        if self.needs_batch:
+            raise TypeError(f"{self._batch_penalty_name} needs a batch. Use Trainer.regularization().")
         total = super()._model_loss(model)
         for regularizer in self.regularizers:
             if isinstance(regularizer, InformationBottleneck):

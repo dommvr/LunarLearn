@@ -746,7 +746,6 @@ def _check_batch_training(name, kind, accumulation, *, combined=False, **tol):
 @pytest.mark.parametrize("kind", ["mlp", "conv"])
 @pytest.mark.parametrize("name", ["jacobian", "hessian"])
 @pytest.mark.parametrize("combined", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-1033")
 def test_batch_regularizer_sgd(lunar, kind, name, combined):
     _check_batch_training(name, kind, 2 if combined else 1, combined=combined, rtol=1e-10, atol=1e-12)
 
@@ -754,7 +753,6 @@ def test_batch_regularizer_sgd(lunar, kind, name, combined):
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind", ["mlp", "conv"])
 @pytest.mark.parametrize("name", ["jacobian", "hessian"])
-@pytest.mark.xfail(strict=True, reason="K-1033")
 def test_batch_regularizer_amp(lunar, gpu, kind, name):
     lunar.use_gpu(warmup=False)
     lunar.set_dtype("float32")

@@ -58,6 +58,15 @@ class BaseRegularizer(Stateful):
         loss(param):
             Compute regularization loss for a single parameter tensor.
     """
+    # Class attributes keep the dispatch policy out of saved hyperparameters.
+    needs_batch = False
+    needs_input_grad = False
+
+    @property
+    def _batch_penalty_name(self):
+        """Return the name used in errors about missing batch data."""
+        return type(self).__name__
+
     def __init_subclass__(cls, **kwargs):
         """Suspend autocast once per loss override, including direct calls."""
         super().__init_subclass__(**kwargs)
@@ -324,7 +333,7 @@ class ActivityRegularizer(BaseRegularizer):
 
 
 def _check_penalty_roles(model):
-    """Raise TypeError if an output penalty is set as a weight penalty (D-136).
+    """Reject output and batch penalties set as weight penalties (D-136).
 
     Weight penalties of a layer (``layer.regularizer``) or of a parameter
     (``param.regularizer``) are evaluated only through a global regularizer,
@@ -336,10 +345,24 @@ def _check_penalty_roles(model):
         model (Module): Model whose parameters and their layers are checked.
 
     Raises:
-        TypeError: With the hint of ActivityRegularizer, naming the parameter.
+        TypeError: For a misplaced penalty, naming the parameter.
     """
     for name, desc in model.named_parameters(with_layer=True):
         for owner, attribute in ((desc["param"], "parameter"), (desc.get("layer"), "layer")):
             penalty = getattr(owner, "regularizer", None)
             if isinstance(penalty, ActivityRegularizer):
                 raise TypeError(f"{penalty._misuse_message()} Found as the {attribute} regularizer of '{name}'.")
+        _check_batch_role(desc["param"], "parameter", name)
+
+    # A layer without weights (including a lazy one) is absent from named_parameters.
+    for name, layer in model.named_modules():
+        _check_batch_role(layer, "layer", name)
+
+
+def _check_batch_role(owner, attribute, name):
+    penalty = getattr(owner, "regularizer", None)
+    if getattr(penalty, "needs_batch", False):
+        raise TypeError(
+            f"{penalty._batch_penalty_name} needs a batch. Use Trainer.regularization() "
+            f"instead of the {attribute} regularizer of '{name}'."
+        )

@@ -24,7 +24,6 @@ def _trainer():
 
 
 @pytest.mark.parametrize("tracked", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-1033")
 def test_jacobian_uses_one_forward_on_private_input(lunar, tracked):
     seen = []
 
@@ -50,7 +49,6 @@ def test_jacobian_uses_one_forward_on_private_input(lunar, tracked):
     assert x.requires_grad == tracked and x.grad is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-1033")
 def test_jacobian_rejects_integer_input_before_forward(lunar):
     trainer = _trainer()
     trainer.regularization(L2() + Jacobian())
@@ -60,7 +58,6 @@ def test_jacobian_rejects_integer_input_before_forward(lunar):
 
 @pytest.mark.parametrize("cls", [Jacobian, HessianTrace])
 @pytest.mark.parametrize("composite", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-1034")
 def test_batch_penalty_as_local_regularizer_is_an_error(lunar, cls, composite):
     layer = Dense(2)
     layer.regularizer = L2() + cls() if composite else cls()
@@ -70,7 +67,6 @@ def test_batch_penalty_as_local_regularizer_is_an_error(lunar, cls, composite):
 
 
 @pytest.mark.parametrize("cls", [Jacobian, HessianTrace])
-@pytest.mark.xfail(strict=True, reason="K-1033")
 def test_batch_regularizer_resume(lunar, tmp_path, cls):
     original = _trainer()
     original.regularization(L2(0.1) + cls(0.2))

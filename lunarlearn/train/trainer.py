@@ -3,6 +3,7 @@ from copy import deepcopy
 from functools import partial
 from numbers import Integral, Real
 
+from lunarlearn.core import Tensor
 from lunarlearn.nn.module import _StateLoad
 from lunarlearn.nn.layers.base_layer import BaseLayer
 import lunarlearn.core.backend.backend as backend
@@ -15,6 +16,22 @@ from lunarlearn.utils.bar import bar
 from lunarlearn.train.utils.utils import accuracy, _accuracy_counts
 from lunarlearn.train.metrics.metric import _configure_metrics, _EpochMetrics
 from lunarlearn.amp import amp
+
+
+def _batch_loss_fn(loss_fn, preds, y, main_loss):
+    """Reuse the actual loss graph, including AMP casts and any random draws."""
+    def evaluate(outputs, targets):
+        if outputs is preds and targets is y:
+            return main_loss
+        return loss_fn(outputs, targets)
+
+    return evaluate
+
+
+def _check_input_dtype(X):
+    if X.dtype.kind != "f":
+        raise TypeError(f"Jacobian needs floating-point input, got {X.dtype}.")
+
 
 class Trainer:
     """Train a classifier and record training and validation metrics by epoch.
@@ -316,7 +333,18 @@ class Trainer:
         self.callbacks = callbacks
 
     def regularization(self, reg):
-        """Attach a global regularizer (e.g., model.regularization(L1(1e-4)))."""
+        """Set the global penalty added once per batch before loss scaling.
+
+        Args:
+            reg (callable or None): A scalar penalty called as reg(model), or
+                None to disable it. With needs_batch=True, Trainer calls
+                reg.batch_loss(model, X, y, preds, loss_fn) instead. These
+                are the current inputs, targets, main predictions and main
+                loss function, excluding auxiliary heads and other penalties.
+                Calling loss_fn(preds, y) reuses the computed main loss.
+                With needs_input_grad=True the forward uses a tracked copy
+                of the floating-point input (B, ...).
+        """
         self.regularizer = reg
 
     def normalization(self, norm):
@@ -361,6 +389,8 @@ class Trainer:
             batch = next(iterator, None)
             if batch is None:
                 return  # The epoch loop reports an empty loader.
+            if getattr(self.regularizer, "needs_input_grad", False):
+                _check_input_dtype(batch[0])
             backend.set_seed(int(backend.xp.random.randint(2**31 - 1)))
             self.model.eval()
             with backend.no_grad():
@@ -409,8 +439,8 @@ class Trainer:
         An initialized model needs no preview. One-shot iterators are never
         consumed early, so initialize the model explicitly before training
         if callbacks need its parameters before the first forward pass.
-        Then, still before on_train_start, an output penalty (for example
-        Activity) set as a layer or parameter regularizer raises TypeError,
+        Then, still before on_train_start, an output or batch penalty
+        set as a layer or parameter regularizer raises TypeError,
         with or without a global regularizer (D-136).
 
         Each epoch uses the schedulers that the optimizer, layers, parameters
@@ -471,8 +501,8 @@ class Trainer:
             Validation keys have a val_ prefix and are None without validation.
 
         Raises:
-            TypeError: If an output penalty is a layer or parameter regularizer,
-                before on_train_start. Set it as layer.activity_regularizer.
+            TypeError: For a misplaced output or batch penalty, or a
+                non-floating input when computing an input Jacobian.
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
@@ -520,6 +550,13 @@ class Trainer:
                         # initialization, must not reach this loss (D-135).
                         modules.pop_activity_penalties()
 
+                        # Start a fresh leaf before building the graph. The loader
+                        # may reuse its tensor, even across checkpoint replays.
+                        reg = self.regularizer
+                        if reg is not None and getattr(reg, "needs_input_grad", False):
+                            _check_input_dtype(X)
+                            X = Tensor(X, dtype=X.dtype, requires_grad=True)
+
                         # Forward
                         with amp.autocast(enabled=train_amp):
                             if self.deep_supervision is None:
@@ -538,8 +575,13 @@ class Trainer:
                         batch_loss, acc, weight = self._batch_scores(preds, y, loss, epoch_metrics)
 
                         # Regularization
-                        if self.regularizer is not None:
-                            loss += self.regularizer(self.model)
+                        if reg is not None:
+                            if getattr(reg, "needs_batch", False):
+                                loss += reg.batch_loss(
+                                    self.model, X, y, preds, _batch_loss_fn(self.loss_fn, preds, y, main_loss)
+                                )
+                            else:
+                                loss += reg(self.model)
                         # Output penalties of this forward, scaled with the loss (D-127).
                         for penalty in modules.pop_activity_penalties():
                             loss = loss + penalty

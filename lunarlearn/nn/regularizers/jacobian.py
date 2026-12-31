@@ -50,10 +50,11 @@ class Jacobian(BaseRegularizer):
 
         penalty = lam * (1/N) * sum_n ||dy_n/dx_n||_F²
 
-    Set it as the global penalty, ``trainer.regularization(Jacobian())``. The
-    model must keep its last input and output as ``model.last_input`` and
-    ``model.last_output``, and the input must have ``requires_grad=True`` before
-    the forward pass. The gradient reaches the weights through the derivative,
+    Trainer tracks a private copy of the floating-point input and uses the
+    predictions from the same forward pass. A direct call ``Jacobian()(model)``
+    uses ``model.last_input`` and ``model.last_output`` instead. For that call
+    the input must have ``requires_grad=True`` before the forward pass.
+    The gradient reaches the weights through the derivative,
     also under AMP and through ``CheckpointBlock``.
 
     Args:
@@ -74,23 +75,16 @@ class Jacobian(BaseRegularizer):
           samples, so the penalty is wrong: d(sum_n y_nk)/dx_n also contains the
           other outputs, and right after BatchNorm this sum is constant, which
           gives a penalty of zero. Use LayerNorm or GroupNorm instead.
-        - The stored pair is a part of ``model.state_dict()``. Delete both
-          attributes before saving the model.
-        - ``Contractive`` as ``activity_regularizer`` of a ``ModuleList`` gives
-          the same penalty for the whole model without a stored pair.
+        - If storing the pair manually, delete both attributes before saving
+          the model to keep them out of ``model.state_dict()``.
 
     Example:
-        >>> class Net(Module):
-        ...     def __init__(self):
-        ...         super().__init__()
-        ...         self.body = Sequential(Dense(16, activation="tanh"), Dense(3))
-        ...     def forward(self, x):
-        ...         self.last_input, self.last_output = x, self.body(x)
-        ...         return self.last_output
-        >>> trainer = Trainer(Net(), optimizer, loss_fn)
-        >>> trainer.register_hook("on_batch_start", lambda trainer, X, **logs: X.requires_grad_())
         >>> trainer.regularization(Jacobian(lam=1e-3))
+        >>> trainer.train(train_loader)
     """
+
+    needs_batch = True
+    needs_input_grad = True
 
     def __init__(self, lam=1e-3, num_samples=None, combine_mode="override"):
         super().__init__(combine_mode=combine_mode)
@@ -101,10 +95,14 @@ class Jacobian(BaseRegularizer):
 
     def loss(self, param):
         """Raise TypeError: the penalty depends on the whole model, not on one weight."""
-        raise TypeError(
-            "Jacobian penalizes a model, not single weights. Pass it to "
-            "Trainer.regularization() on its own, not as layer.regularizer or in a sum of penalties."
-        )
+        raise TypeError("Jacobian needs a batch. Use Trainer.regularization() instead of layer.regularizer.")
+
+    def batch_loss(self, model, X, y, preds, loss_fn):
+        """Return the scalar Jacobian penalty for preds (N, ...) from tracked X (N, ...).
+
+        Targets and the loss function are unused. A disconnected input raises RuntimeError.
+        """
+        return self.lam * _jacobian_norm(preds, X, self.num_samples)
 
     def _model_loss(self, model):
         """Return the scalar penalty for the pair kept by the last forward pass.
