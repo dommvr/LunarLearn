@@ -9,7 +9,7 @@ from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.core.tensor import checkpoint
 from lunarlearn.nn.container import Sequential
-from lunarlearn.nn.gans import GAN, gradient_penalty, r1_penalty, standard_penalty
+from lunarlearn.nn.gans import GAN, GANLoss, gradient_penalty, r1_penalty, standard_penalty
 from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.optim.optimizers import SGD
 from lunarlearn.nn.regularizers import Activity
@@ -26,10 +26,11 @@ def test_default_gamma(lunar):
 
 
 @pytest.mark.parametrize("loss", ["vanilla", "hinge", "lsgan"])
-@pytest.mark.parametrize("mode", ["standard", "r1"])
-def test_non_wasserstein_penalty(lunar, mode, loss):
-    with pytest.raises(ValueError, match="wasserstein"):
-        _gan(loss=loss, gamma_gp=2, mode_gp=mode)
+@pytest.mark.xfail(strict=True, reason="D-292")
+def test_non_wasserstein_penalty(lunar, loss):
+    with pytest.raises(ValueError, match="wasserstein") as error:
+        _gan(loss=loss, gamma_gp=2, mode_gp="standard")
+    assert "standard" in str(error.value) and loss in str(error.value)
 
 
 def _score(x):
@@ -256,12 +257,21 @@ def test_missing_fake(lunar, dispatch):
         _penalty("standard", dispatch, x, None)
 
 
-@pytest.mark.parametrize("mode", ["standard", "r1"])
-def test_penalty_enabled_later(lunar, mode):
-    gan = _gan(mode_gp=mode)
-    gan.gamma_gp = 10.0
-    with pytest.raises(ValueError, match="wasserstein"):
+@pytest.mark.parametrize("changed", ["gamma_gp", "mode_gp", "loss"])
+@pytest.mark.xfail(strict=True, reason="D-292")
+def test_penalty_enabled_later(lunar, changed):
+    if changed == "gamma_gp":
+        gan = _gan(mode_gp="standard")
+        gan.gamma_gp = 10.0
+    elif changed == "mode_gp":
+        gan = _gan(mode_gp="r1", gamma_gp=10.0)
+        gan.mode_gp = "standard"
+    else:
+        gan = _gan(mode_gp="standard", gamma_gp=10.0, loss="wasserstein")
+        gan.loss = GANLoss("vanilla")
+    with pytest.raises(ValueError, match="wasserstein") as error:
         gan.step(Tensor(np.ones((4, 2))), 3)
+    assert "standard" in str(error.value) and "vanilla" in str(error.value)
 
 
 @pytest.mark.parametrize(

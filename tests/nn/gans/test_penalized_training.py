@@ -8,12 +8,99 @@ from lunarlearn.amp import amp
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.container import Sequential
-from lunarlearn.nn.gans import GAN, standard_penalty
+from lunarlearn.nn.gans import GAN, sample_noise, standard_penalty
 from lunarlearn.nn.layers import BatchNorm1D, Dense
 from lunarlearn.nn.optim.optimizers import SGD
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.gans.test_gan import _linear_pair, _sgd
+from tests.nn.gans.test_ganloss import _reference
 from tests.nn.gans.test_penalties import _torch_penalty
+
+
+@pytest.mark.parametrize("loss,mixed", [
+    ("wasserstein", False),
+    pytest.param("vanilla", False, marks=pytest.mark.xfail(strict=True, reason="D-292")),
+    pytest.param("lsgan", False, marks=pytest.mark.xfail(strict=True, reason="D-292")),
+    pytest.param("hinge", False, marks=pytest.mark.xfail(strict=True, reason="D-292")),
+    pytest.param("vanilla", True, marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="D-292")]),
+])
+def test_r1_steps(lunar, request, monkeypatch, loss, mixed):
+    if mixed:
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+        backend.set_mixed_precision(True)
+        monkeypatch.setattr(amp, "STATE", amp._AmpState())
+        amp.STATE.scaler.scale = 16
+        backend.xp.random.seed(7)
+    g, gen = _linear_pair(3, 2)
+    d, disc = _linear_pair(2, 1)
+    gan = GAN(g, d, SGD(0.04), SGD(0.04), loss=loss, mode_gp="r1", gamma_gp=1.5)
+    real = Tensor(np.random.randn(5, 2))
+    x = to_torch(real).double()
+    draws = []
+
+    def noise(*args, **kwargs):
+        z = sample_noise(*args, **kwargs)
+        draws.append(to_torch(z).double())
+        return z
+
+    monkeypatch.setattr("lunarlearn.nn.gans.gan.sample_noise", noise)
+    tol = 2**-9 if mixed else 1e-11
+    for _ in range(3):
+        losses = gan.step(real, 3, enable_amp=mixed)
+        zd, zg = draws
+        draws.clear()
+        dl, _ = _reference(loss, disc(x), disc(gen(zd).detach()))
+        dl = dl + _torch_penalty(disc, x, "r1", 1.5)
+        _sgd(disc, dl)
+        _, gl = _reference(loss, disc(x), disc(gen(zg)))
+        _sgd(gen, gl)
+        assert losses == pytest.approx({"d_loss": dl.item(), "g_loss": gl.item()}, abs=tol, rel=tol)
+        for model, twin in [(g, gen), (d, disc)]:
+            for p, q in zip(model.parameters(), twin.parameters(), strict=True):
+                assert_close_torch(p, q.reshape(p.shape), atol=tol, rtol=tol)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("mode", ["standard", "r1"])
+@pytest.mark.xfail(strict=True, reason="K-1040")
+def test_large_penalty_scale(lunar, gpu, monkeypatch, mode):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(True)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    amp.STATE.scaler.scale = 65536
+    # Small inputs and no bias keep the main weight gradient below 65504.
+    # A linear D has the same input gradient at every interpolation point.
+    real = Tensor(np.full((8, 1), 0.125))
+    generator, critic = Dense(1, bias=False), Dense(1, bias=False)
+    g, d = Sequential(generator), Sequential(critic)
+    d(g(real))
+    generator.W.data.fill(0)
+    critic.W.data.fill(0.25)
+    gan = GAN(g, d, SGD(0.0), SGD(0.125), loss="wasserstein", mode_gp=mode, gamma_gp=0.25)
+    x = to_torch(real)
+    w = to_torch(critic.W, requires_grad=True)
+
+    def disc(points):
+        return points @ w.T
+
+    dl = -disc(x).mean() + _torch_penalty(disc, x, mode, 0.25)
+    dl.backward()
+    grads = []
+    step = gan.d_opt.step
+
+    def observe(params):
+        grads.append(critic.W.grad.copy())
+        step(params)
+
+    monkeypatch.setattr(gan.d_opt, "step", observe)
+    losses = gan.step(real, 1, enable_amp=True)
+    assert np.isfinite(losses["d_loss"])
+    assert losses["d_loss"] == pytest.approx(dl.item())
+    grad, = grads
+    assert_close_torch(grad, w.grad)
 
 
 @pytest.mark.parametrize("mode", ["standard", "r1"])
