@@ -20,6 +20,7 @@ from lunarlearn.nn.regularizers import (
     HessianTrace,
     InformationBottleneck,
     Jacobian,
+    MaxNorm,
     SharpnessAware,
 )
 from lunarlearn.train.trainer import Trainer
@@ -248,3 +249,114 @@ def test_batch_graph_is_released_without_gc(lunar, monkeypatch, cls, fail):
         if enabled:
             gc.enable()
     assert all(p.grad is None or not p.grad.any() for p in trainer.model.parameters())
+
+
+# =====================================================================
+# Local penalties next to a single batch penalty (K-1035)
+# =====================================================================
+
+class _PlainBatchPenalty:
+    """The documented protocol without BaseRegularizer: needs_batch and batch_loss."""
+
+    needs_batch = True
+
+    def batch_loss(self, model, X, y, preds, loss_fn):
+        return Tensor(7.)
+
+
+class _RecordingL2(L2):
+    """Collect the weights whose penalty is computed."""
+
+    def __init__(self, lam):
+        super().__init__(lam)
+        self.seen = []
+
+    def loss(self, param):
+        self.seen.append(param)
+        return super().loss(param)
+
+
+_ALONE = {
+    "jacobian": lambda: Jacobian(0.2),
+    "hessian": lambda: HessianTrace(0.2),
+    "sharpness": lambda: SharpnessAware(0.2, detach=False),
+    "own": _ConstantBatchPenalty,
+    "plain": _PlainBatchPenalty,
+}
+
+
+@pytest.mark.xfail(strict=True, reason="K-1035")
+@pytest.mark.parametrize("name", list(_ALONE))
+def test_local_penalties_run_once_and_skip_frozen_layers(lunar, name):
+    trainer = _trainer()
+    first, second = (m for m in trainer.model.modules() if isinstance(m, Dense))
+    first.regularizer, second.regularizer = _RecordingL2(0.5), _RecordingL2(0.5)
+    first.frozen = True
+    before = [p.data.copy() for p in (first.W, first.b)]
+    trainer.regularization(_ALONE[name]())
+    trainer.train([_batch(), _batch()])
+    assert first.regularizer.seen == []
+    assert [id(p) for p in second.regularizer.seen] == [id(second.W), id(second.b)] * 2
+    for p, value in zip((first.W, first.b), before, strict=True):
+        np.testing.assert_array_equal(p.data, value)
+
+
+@pytest.mark.parametrize("name", [
+    "jacobian", "hessian", "sharpness", "own",
+    pytest.param("plain", marks=pytest.mark.xfail(strict=True, reason="K-1035")),
+])
+def test_layer_maxnorm_projects_once_per_step(lunar, name):
+    calls = []
+
+    class RecordingMaxNorm(MaxNorm):
+        def project(self, param):
+            calls.append(param)
+            super().project(param)
+
+    trainer = _trainer()
+    first, second = (m for m in trainer.model.modules() if isinstance(m, Dense))
+    first.regularizer = RecordingMaxNorm(0.01)
+    trainer.gradient_options["accumulation_steps"] = 2
+    trainer.regularization(_ALONE[name]())
+    trainer.train([_batch() for _ in range(3)])
+    assert trainer.trained_steps == 2
+    assert [id(p) for p in calls] == [id(first.W), id(first.b)] * 2
+    # One vector per output unit lies on the ball, as the unconstrained rows are longer.
+    np.testing.assert_allclose(np.sqrt((first.W.data ** 2).sum(axis=1)), 0.01, rtol=1e-12)
+    assert np.sqrt((second.W.data ** 2).sum(axis=1)).max() > 0.01
+
+
+_SAVED_SETTINGS = {
+    "jacobian": {"combine_mode": "override", "lam": 0.2},
+    "hessian": {"combine_mode": "override", "lam": 0.2, "epsilon": 1e-3, "probes": 1, "with_layer": True},
+    "sharpness": {"combine_mode": "override", "lam": 0.2, "with_layer": True, "detach": False},
+}
+
+
+@pytest.mark.parametrize("name", list(_SAVED_SETTINGS))
+def test_resume_one_batch_penalty_with_local_penalties(lunar, tmp_path, name):
+    def build(lam):
+        trainer = _trainer()
+        first, second = (m for m in trainer.model.modules() if isinstance(m, Dense))
+        first.regularizer, second.W.regularizer = L2(lam), L2(2 * lam)
+        penalty = _ALONE[name]()
+        trainer.regularization(penalty)
+        return trainer, penalty
+
+    original, penalty = build(0.5)
+    original.train([_batch()])
+    # The saved entry is the penalty itself, as in files written before K-1035.
+    assert original.regularizer is penalty
+    assert original.state_dict()["regularizer"] == _SAVED_SETTINGS[name]
+    path = tmp_path / "trainer.npz"
+    lunarlearn.save(original, path)
+    original.train([_batch()], epochs=3)
+
+    resumed, penalty = build(0.1)
+    penalty.lam = 0.7
+    resumed.load_state_dict(lunarlearn.load(path))
+    assert penalty.lam == 0.2
+    resumed.train([_batch()], epochs=3)
+    assert resumed.trained_steps == original.trained_steps == 3
+    for p, q in zip(resumed.model.parameters(), original.model.parameters(), strict=True):
+        np.testing.assert_array_equal(p.data, q.data)

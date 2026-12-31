@@ -886,3 +886,116 @@ def test_sharpness_needs_batch_as_layer_regularizer(lunar):
     x, y = net.data()
     with pytest.raises(TypeError, match="SharpnessAware"):
         Trainer(net, SGD(0.1), CrossEntropy()).train([(_input(x, tracked=False), _labels(y))])
+
+
+# =====================================================================
+# 9. Local weight penalties next to a single batch penalty (K-1035)
+# =====================================================================
+
+_BATCH_PENALTIES = {
+    "jacobian": lambda: reg.Jacobian(0.2),
+    "hessian": lambda: reg.HessianTrace(0.2, probes=2),
+    "sharpness": lambda: reg.SharpnessAware(0.2, detach=False),
+}
+
+
+def _set_local_penalties(net):
+    """Put L2 on the hidden layer, on its weight and on the weight of the head."""
+    net.hidden.regularizer = reg.L2(0.4)
+    net.hidden.W.regularizer = reg.L2(0.1)
+    net.out.W.regularizer = reg.L2(0.3)
+
+
+def _local_reference(weights, mode):
+    # The parameter penalty replaces that of its layer, or both add up. The hidden
+    # bias has only the layer penalty and the bias of the head has none.
+    hidden = 0.1 if mode == "override" else 0.1 + 0.4
+    terms = ((hidden, weights[0]), (0.4, weights[1]), (0.3, weights[2]))
+    return sum(0.5 * lam * w.square().sum() for lam, w in terms)
+
+
+def _check_local_penalties(name, mode, accumulation, **tol):
+    net = _BatchNet()
+    _set_local_penalties(net)
+    weights = tuple(w.detach().double().requires_grad_() for w in net.torch_weights())
+    optimizer = torch.optim.SGD(weights, lr=_LR)
+    trainer = Trainer(net, SGD(learning_rate=_LR), CrossEntropy(eps=0))
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    penalty = reg.Jacobian(0.2, combine_mode=mode) if name == "jacobian" else _BATCH_PENALTIES[name]()
+    penalty.combine_mode = mode
+    trainer.regularization(penalty)
+
+    count = 2 * accumulation + 1  # The last group is short when accumulation > 1.
+    x, y = net.data(count)
+    batches = []
+    backend.xp.random.seed(_SEED)
+    for i in range(count):
+        sl = slice(i * _BATCH, (i + 1) * _BATCH)
+        batches.append((_input(x[sl], tracked=False), _labels(y[sl])))
+        tx, ty = torch.from_numpy(x[sl]), torch.from_numpy(y[sl])
+        main = F.cross_entropy(net.twin(weights, tx), ty)
+        if name == "sharpness":
+            term = _sharpness(main, weights)
+        else:
+            probes = _draw_probes([w.shape for w in weights], 2) if name == "hessian" else None
+            term = 0.2 * _reference_penalty(name, net, weights, tx, ty, probes)
+        group_size = min(accumulation, count - i // accumulation * accumulation)
+        ((main + term + _local_reference(weights, mode)) / group_size).backward()
+        if (i + 1) % accumulation == 0 or i + 1 == count:
+            optimizer.step()
+            optimizer.zero_grad()
+
+    backend.xp.random.seed(_SEED)
+    trainer.train(batches)
+    assert trainer.trained_steps == 3
+    assert trainer.regularizer is penalty
+    for p, expected in zip(net.weights, weights, strict=True):
+        assert_close_torch(p.data, expected, **tol)
+
+
+@pytest.mark.xfail(strict=True, reason="K-1035")
+@pytest.mark.parametrize("accumulation", [1, 2])
+@pytest.mark.parametrize("mode", ["override", "additive"])
+@pytest.mark.parametrize("name", list(_BATCH_PENALTIES))
+def test_local_penalties_next_to_one_batch_penalty(lunar, name, mode, accumulation):
+    _check_local_penalties(name, mode, accumulation, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.xfail(strict=True, reason="K-1035")
+@pytest.mark.gpu
+def test_local_penalties_next_to_one_batch_penalty_amp(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(1024)
+    _check_local_penalties("jacobian", "additive", 2, **_AMP)
+    assert amp.STATE.scaler.scale == 1024
+
+
+@pytest.mark.parametrize("direct", ["call", "batch_loss"])
+@pytest.mark.parametrize("name", list(_BATCH_PENALTIES))
+def test_direct_batch_penalty_excludes_local_penalties(lunar, name, direct):
+    net, loss_fn = _Net(), CrossEntropy(eps=0)
+    x, y = net.data()
+    weights = net.torch_weights()
+    main = F.cross_entropy(net.twin(weights, torch.from_numpy(x)), torch.from_numpy(y))
+    backend.xp.random.seed(_SEED)
+    if name == "sharpness":
+        expected = _sharpness(main, weights)
+    else:
+        probes = _draw_probes([w.shape for w in weights], 2) if name == "hessian" else None
+        expected = 0.2 * _reference_penalty(name, net, weights, torch.from_numpy(x), torch.from_numpy(y), probes)
+
+    _set_local_penalties(net)
+    penalty, inputs, labels = _BATCH_PENALTIES[name](), _input(x), _labels(y)
+    preds = net(inputs)
+    backend.xp.random.seed(_SEED)
+    if direct == "batch_loss":
+        actual = penalty.batch_loss(net, inputs, labels, preds, loss_fn)
+    elif name == "hessian":
+        actual = penalty(net, loss_fn, inputs, labels)
+    else:
+        if name == "sharpness":
+            loss_fn(preds, labels).backward()
+        actual = penalty(net)
+    assert_close_torch(actual, expected)
