@@ -13,6 +13,7 @@ from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, G
 from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
 from lunarlearn.nn.optim.schedulers import CosineAnnealing
+from lunarlearn.nn.transformer.feedforward import FeedForward, _swiglu
 from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
@@ -32,6 +33,7 @@ _FUSIONS = [
     ("gelu", gelu, partial(torch.nn.functional.gelu, approximate="tanh"), 1),
     ("gelu", partial(gelu, approximate=False), torch.nn.functional.gelu, 1),
     ("swish", swish, torch.nn.functional.silu, 1),
+    ("swiglu", _swiglu, lambda a, b: torch.nn.functional.silu(a) * b, 2),
 ]
 
 
@@ -78,10 +80,15 @@ def test_fusion_values_and_gradients(lunar, gpu, name, fn, reference, count, pre
                     assert_close_torch(got[finite], target[finite])
                     assert_close_torch(got[finite], old[finite])
                     continue
-                # Compare L2 errors. Overflow in the unfused half cube may give a NaN.
-                error = np.linalg.norm(got[finite] - target[finite])
-                previous = np.linalg.norm(np.nan_to_num(old[finite] - target[finite], nan=np.inf))
-                assert np.isfinite(error) and error <= previous
+                # An overflow in the unfused half cube must not hide a regression
+                # elsewhere. Check recovered values separately from the L2 error.
+                assert np.isfinite(got[finite]).all()
+                recovered = finite & ~np.isfinite(old)
+                np.testing.assert_array_equal(got[recovered], target[recovered].astype(got.dtype))
+                common = finite & np.isfinite(old)
+                error = np.linalg.norm(got[common] - target[common])
+                previous = np.linalg.norm(old[common] - target[common])
+                assert error <= previous
 
 
 @pytest.mark.parametrize("name,fn,reference,count", _FUSIONS)
@@ -148,6 +155,85 @@ def test_fusion_second_order(lunar, gpu, name, fn, reference, count, precision):
                 assert_close_torch(result, ref, rtol=5e-3, atol=5e-3)
             else:
                 assert_close_torch(result, ref)
+
+
+@pytest.mark.parametrize("kind", ["default", "custom", "subclass", "regularizer"])
+def test_swiglu_layer_selection(lunar, gpu, monkeypatch, kind):
+    from lunarlearn.nn.layers import Activation
+    from lunarlearn.nn.regularizers import Activity
+
+    class Custom(Activation):
+        pass
+
+    lunar.use_gpu(warmup=False)
+    layer = FeedForward(7, 3, activation="swiglu", keep_prob=1)
+    if kind == "custom":
+        layer.activation = Activation("tanh")
+    elif kind == "subclass":
+        layer.activation = Custom("swish")
+    elif kind == "regularizer":
+        layer.activation.activity_regularizer = Activity(0.5, mode="l2")
+
+    calls = []
+    factory = kernels._swiglu_kernel
+
+    def observe(*args):
+        calls.append(args)
+        return factory(*args)
+
+    monkeypatch.setattr(kernels, "_swiglu_kernel", observe)
+    x = lunar.Tensor(np.random.default_rng(42).normal(size=(2, 4)), requires_grad=True)
+    out = layer(x)
+    out.sum().backward()
+    assert len(calls) == (2 if kind == "default" else 0)
+    if kind == "regularizer":
+        assert len(layer.pop_activity_penalties()) == 1
+    tx = to_torch(x, requires_grad=True)
+    first, last, gate = [to_torch(d.W.data, requires_grad=True)
+                         for d in (layer.dense1, layer.dense2, layer.dense3)]
+    activate = torch.tanh if kind == "custom" else torch.nn.functional.silu
+    expected = (activate(tx @ first.T) * (tx @ gate.T)) @ last.T
+    expected.sum().backward()
+    assert_close_torch(out, expected)
+    for ours, ref in zip((x, layer.dense1.W, layer.dense2.W, layer.dense3.W), (tx, first, last, gate),
+                         strict=True):
+        assert_close_torch(ours.grad, ref.grad)
+
+
+def test_swiglu_shared_input(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    x = lunar.Tensor([-2.0, 0.3, 5.0], requires_grad=True)
+    tx = to_torch(x, requires_grad=True)
+    seen = []
+    x.register_activation_hook(seen.append)
+    result = _swiglu(x, x)
+    first, = lunar.autograd.grad(result.sum(), x, create_graph=True)
+    second, = lunar.autograd.grad(first.sum(), x)
+    assert len(seen) == 1 and seen[0] is result
+    target = torch.nn.functional.silu(tx) * tx
+    g, = torch.autograd.grad(target.sum(), tx, create_graph=True)
+    h, = torch.autograd.grad(g.sum(), tx)
+    assert_close_torch(first, g)
+    assert_close_torch(second, h)
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+def test_rotary_extremes_and_empty_sequence(lunar, gpu, dtype):
+    lunar.use_gpu(warmup=False)
+    values = np.array([[0, -1e-6, 1e-6, -40, 40, -300, 300, -1e4, 1e4, 0, np.nan, 1]], dtype=dtype)
+    for enabled in (False, True):
+        with lunar.custom_kernels(enabled):
+            empty = lunar.Tensor(np.empty((0, 4)), dtype=dtype, requires_grad=True)
+            _rotate_pairs(empty, 7).sum().backward()
+            assert empty.grad.shape == (0, 4)
+            # At the origin the rotation and its adjoint are identities.
+            # Both components of a pair containing NaN are contaminated.
+            x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+            y = _rotate_pairs(x, 0)
+            y.backward(gpu.asarray(values))
+            for result in (y.data, x.grad):
+                np.testing.assert_array_equal(gpu.asnumpy(result[..., :-2]), values[..., :-2])
+                assert gpu.isnan(result[..., -2:]).all()
 
 
 def test_rotary_cached_positions(lunar, gpu):

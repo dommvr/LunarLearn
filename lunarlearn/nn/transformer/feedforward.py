@@ -1,5 +1,33 @@
 from lunarlearn.nn.layers import BaseLayer, Dense, Activation, Dropout
-from lunarlearn.core import Tensor
+from lunarlearn.core import Tensor, ops
+from lunarlearn.core.backend import kernels
+from lunarlearn.nn.activations.activations import _swish_composite, swish
+
+
+def _swiglu_composite(a, b):
+    return _swish_composite(a) * b
+
+
+def _swiglu(a, b):
+    if a.shape != b.shape or not kernels.usable(a.data, b.data, allow_half=True):
+        return _swiglu_composite(a, b)
+    return ops.dispatch_amp("swiglu", _swiglu_impl, a, b, sources=(a, b))
+
+
+def _swiglu_impl(a, b, *, sources):
+    out = Tensor._from_result(kernels.swiglu(a.data, b.data))
+    out.is_leaf = False
+    out.grad_fn = "swiglu"
+
+    def _backward(grad):
+        gate, value = sources
+        ga, gb = kernels.swiglu(gate.data, value.data, grad)
+        if gate.requires_grad:
+            gate._accumulate_grad(ga)
+        if value.requires_grad:
+            value._accumulate_grad(gb)
+
+    return ops._record_fusion(out, _backward, _swiglu_composite, *sources)
 
 
 class FeedForward(BaseLayer):
@@ -13,6 +41,8 @@ class FeedForward(BaseLayer):
     activation : str or callable, default="relu"
         Hidden activation for the two affine layers. With "swiglu",
         compute (swish(x W1) * (x W3)) W2 without biases (Shazeer, 2020).
+        With GPU fusion, activation hooks on both projections run once
+        each, on the gated product.
     keep_prob : float, default=0.9
         Output dropout keep probability during training.
     ff_activation : str or callable or None, default=None
@@ -37,9 +67,15 @@ class FeedForward(BaseLayer):
 
     def forward(self, x: Tensor) -> Tensor:
         """Map (..., input_width) to (..., layer2_nodes) independently per token."""
-        out = self.activation(self.dense1(x))
-        if self.dense3 is not None:
-            out = out * self.dense3(x)
+        a = self.dense1(x)
+        if (self.dense3 is not None and type(self.activation) is Activation
+                and self.activation._func is swish and self.activation.activity_regularizer is None
+                and kernels.usable(a.data, allow_half=True)):
+            out = _swiglu(a, self.dense3(x))
+        else:
+            out = self.activation(a)
+            if self.dense3 is not None:
+                out = out * self.dense3(x)
         out = self.dense2(out)
         out = self.dropout(out)
 

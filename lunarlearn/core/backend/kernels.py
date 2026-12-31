@@ -302,20 +302,39 @@ def gelu(x, approximate, grad=None):
 # sigmoid derivative even when the positive tail rounds to one.
 @cache
 def _swish_kernel(dtype, backward):
+    return _make_swish_kernel(dtype, backward, gated=False)
+
+
+@cache
+def _swiglu_kernel(dtype, backward):
+    return _make_swish_kernel(dtype, backward, gated=True)
+
+
+def _make_swish_kernel(dtype, backward, gated):
     import cupy
 
     compute = np.float64 if dtype == np.float64 else np.float32
     zero, one = compute(0), compute(1)
 
-    @cupy.fuse(kernel_name="lunarlearn_swish")
+    @cupy.fuse(kernel_name="lunarlearn_swiglu" if gated else "lunarlearn_swish")
     def apply(values, *args):
         x = values.astype(compute)
         z = cupy.exp(-cupy.abs(x))
         d = one + z
         s = cupy.where(x >= zero, one, z) / d
         if backward:
-            return (args[0] * (s + x * z / (d * d))).astype(dtype)
-        return (x * s).astype(dtype)
+            grad = args[-1].astype(compute)
+            slope = s + x * z / (d * d)
+            if gated:
+                # y = swish(x) * b. Both partials share the same sigmoid.
+                ga = grad * args[0] * slope
+                gb = grad * x * s
+                return ga.astype(dtype), gb.astype(dtype)
+            return (grad * slope).astype(dtype)
+        result = x * s
+        if gated:
+            result = result * args[0]
+        return result.astype(dtype)
 
     return apply
 
@@ -332,3 +351,17 @@ def swish(x, grad=None):
     """
     apply = _swish_kernel(x.dtype, grad is not None)
     return apply(x) if grad is None else apply(x, grad)
+
+
+def swiglu(a, b, grad=None):
+    """Compute swish(a) * b or both partial derivatives in one pass.
+
+    Args:
+        a, b (cupy.ndarray): Gate and value of equal shape and floating dtype.
+        grad (cupy.ndarray, optional): Upstream gradient of that shape.
+
+    Returns:
+        cupy.ndarray or tuple: Product or (da, db) in the input shape and dtype.
+    """
+    apply = _swiglu_kernel(a.dtype, grad is not None)
+    return apply(a, b) if grad is None else apply(a, b, grad)
