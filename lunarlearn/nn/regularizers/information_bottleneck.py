@@ -24,6 +24,9 @@ class InformationBottleneck(BaseRegularizer):
 
     Calling the regularizer on a model returns a scalar Tensor with
     autocast suspended. Missing statistics raise ValueError.
+    Set it with Trainer.regularization(), also as a term of a sum. As the
+    regularizer of a layer or parameter it raises TypeError in Trainer.train.
+
     The model or layer must expose broadcastable tensors or parameters:
         mu: mean of latent distribution
         logvar: log-variance of latent distribution
@@ -34,6 +37,13 @@ class InformationBottleneck(BaseRegularizer):
     def __init__(self, lam=1e-4, combine_mode="override"):
         super().__init__(combine_mode=combine_mode)
         self.lam = lam
+
+    def _misuse_message(self):
+        """Explain why this term cannot act as the penalty of a layer or parameter."""
+        return (
+            f"{type(self).__name__} penalizes the latent statistics mu and logvar of the model, not weights. "
+            "Use Trainer.regularization() instead of layer.regularizer or param.regularizer."
+        )
 
     def _model_loss(self, model):
         """Return the scalar KL penalty or raise ValueError for missing latent statistics."""

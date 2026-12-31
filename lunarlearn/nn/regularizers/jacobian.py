@@ -50,11 +50,12 @@ class Jacobian(BaseRegularizer):
 
         penalty = lam * (1/N) * sum_n ||dy_n/dx_n||_F²
 
-    Trainer tracks a private copy of the floating-point input and uses the
-    predictions from the same forward pass. A direct call ``Jacobian()(model)``
-    uses ``model.last_input`` and ``model.last_output`` instead. For that call
-    the input must have ``requires_grad=True`` before the forward pass.
-    The gradient reaches the weights through the derivative,
+    Trainer tracks a private copy of the floating-point input X and uses the
+    predictions from the same forward pass. X must be one Tensor or array of
+    shape (N, ...), not a tuple, list or dict. A direct call
+    ``Jacobian()(model)`` uses ``model.last_input`` and ``model.last_output``
+    instead. For that call the input must have ``requires_grad=True`` before
+    the forward pass. The gradient reaches the weights through the derivative,
     also under AMP and through ``CheckpointBlock``.
 
     Args:

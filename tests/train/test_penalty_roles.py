@@ -56,19 +56,10 @@ def _start(net, penalty):
     return str(error.value)
 
 
-def _role_cases():
-    for name in _PENALTIES:
-        for place in _PLACES:
-            for combined in (False, True):
-                known = name != "InformationBottleneck" and not combined and place in ("layer", "parameter")
-                issue = "K-1037" if name == "InformationBottleneck" else "K-1036"
-                marks = () if known else pytest.mark.xfail(strict=True, reason=issue)
-                yield pytest.param(name, place, combined, marks=marks,
-                                   id=f"{name}-{place}-{'sum' if combined else 'alone'}")
-
-
 @pytest.mark.parametrize("global_penalty", list(_GLOBAL))
-@pytest.mark.parametrize("name, place, combined", list(_role_cases()))
+@pytest.mark.parametrize("combined", [False, True], ids=["alone", "sum"])
+@pytest.mark.parametrize("place", list(_PLACES))
+@pytest.mark.parametrize("name", list(_PENALTIES))
 def test_misplaced_penalty_is_an_error_before_training(lunar, name, place, combined, global_penalty):
     net, first, inner = _model()
     penalty = _PENALTIES[name]()
@@ -89,16 +80,14 @@ def test_misplaced_penalty_is_an_error_before_training(lunar, name, place, combi
     assert hint in message
 
 
-@pytest.mark.parametrize("name, issue", [("Activity", "K-1036"), ("InformationBottleneck", "K-1037")])
-def test_misplaced_penalty_of_lazy_parameter(lunar, request, name, issue):
-    request.applymarker(pytest.mark.xfail(strict=True, reason=issue))
+@pytest.mark.parametrize("name", ["Activity", "InformationBottleneck"])
+def test_misplaced_penalty_of_lazy_parameter(lunar, name):
     layer = Dense(2)
     layer.set_param("W", regularizer=reg.L2() + _PENALTIES[name]())
     message = _start(Sequential(layer), None)
     assert name in message and "'0.W'" in message
 
 
-@pytest.mark.xfail(strict=True, reason="K-1036")
 @pytest.mark.parametrize("covered", [False, True], ids=["used", "every weight has a local penalty"])
 @pytest.mark.parametrize("combined", [False, True], ids=["alone", "sum"])
 @pytest.mark.parametrize("name", list(_OUTPUT_PENALTIES))
@@ -191,7 +180,6 @@ _INPUTS = {
 }
 
 
-@pytest.mark.xfail(strict=True, reason="K-1037")
 @pytest.mark.parametrize("lazy", [False, True])
 @pytest.mark.parametrize("build, name", [
     (reg.Jacobian, "Jacobian"),

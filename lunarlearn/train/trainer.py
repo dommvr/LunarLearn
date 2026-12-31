@@ -42,9 +42,22 @@ def _with_local_penalties(reg):
     return CompositeRegularizer([reg], getattr(reg, "combine_mode", "override"))
 
 
-def _check_input_dtype(X):
+def _check_tracked_input(reg, X):
+    """Reject inputs that a penalty with needs_input_grad cannot differentiate.
+
+    Raises:
+        TypeError: If X is not one Tensor or array, or is not floating point.
+    """
+    terms = getattr(reg, "regularizers", ())
+    name = type(next((r for r in terms if getattr(r, "needs_input_grad", False)), reg)).__name__
+    if not isinstance(X, Tensor) and not backend.is_array(X):
+        raise TypeError(
+            f"{name} differentiates with respect to the model input, so X must be one Tensor or array "
+            f"of shape (B, ...), got {type(X).__name__}. Join the inputs into one Tensor and split it "
+            f"inside the model, or train without {name}."
+        )
     if X.dtype.kind != "f":
-        raise TypeError(f"Jacobian needs floating-point input, got {X.dtype}.")
+        raise TypeError(f"{name} needs floating-point input, got {X.dtype}.")
 
 
 class Trainer:
@@ -357,7 +370,8 @@ class Trainer:
                 loss function, excluding auxiliary heads and other penalties.
                 Calling loss_fn(preds, y) reuses the computed main loss.
                 With needs_input_grad=True the forward uses a tracked copy
-                of the floating-point input (B, ...).
+                of the floating-point input (B, ...), which must be one
+                Tensor or array.
 
         A BaseRegularizer also activates the weight penalties set as
         layer.regularizer and param.regularizer, once per weight. In the
@@ -415,7 +429,7 @@ class Trainer:
             if batch is None:
                 return  # The epoch loop reports an empty loader.
             if getattr(self.regularizer, "needs_input_grad", False):
-                _check_input_dtype(batch[0])
+                _check_tracked_input(self.regularizer, batch[0])
             backend.set_seed(int(backend.xp.random.randint(2**31 - 1)))
             self.model.eval()
             with backend.no_grad():
@@ -464,9 +478,12 @@ class Trainer:
         An initialized model needs no preview. One-shot iterators are never
         consumed early, so initialize the model explicitly before training
         if callbacks need its parameters before the first forward pass.
-        Then, still before on_train_start, an output or batch penalty
-        set as a layer or parameter regularizer raises TypeError,
-        with or without a global regularizer (D-136).
+        Then, still before on_train_start, an output penalty, a batch penalty
+        or InformationBottleneck set as the regularizer of a layer, container
+        or parameter raises TypeError, also as a term of a sum and with or
+        without a global regularizer (D-136). So does an output penalty in the
+        global regularizer. Parameter penalties of a lazy layer that a one-shot
+        iterator leaves uninitialized are not visible to this check.
 
         Each epoch uses the schedulers that the optimizer, layers, parameters
         and auxiliary heads, with their layers and parameters, hold after
@@ -526,8 +543,8 @@ class Trainer:
             Validation keys have a val_ prefix and are None without validation.
 
         Raises:
-            TypeError: For a misplaced output or batch penalty, or a
-                non-floating input when computing an input Jacobian.
+            TypeError: For a misplaced penalty, or an input that is not one
+                floating-point Tensor or array when computing an input Jacobian.
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
@@ -540,7 +557,7 @@ class Trainer:
 
         self._initialize_lazy_layers(train_loader)
         # Parameter penalties of lazy layers exist only after initialization.
-        _check_penalty_roles(modules)
+        _check_penalty_roles(modules, self.regularizer)
         self._run_hooks("on_train_start")
         start_epoch = self.trained_epochs
 
@@ -579,7 +596,7 @@ class Trainer:
                         # may reuse its tensor, even across checkpoint replays.
                         reg = self.regularizer
                         if reg is not None and getattr(reg, "needs_input_grad", False):
-                            _check_input_dtype(X)
+                            _check_tracked_input(reg, X)
                             X = Tensor(X, dtype=X.dtype, requires_grad=True)
 
                         # Forward
