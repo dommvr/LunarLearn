@@ -2,9 +2,11 @@
 
 import numpy as np
 import pytest
+import torch
+from torch.nn import functional as F
 
 from tests.core.ops_checks import ops_backend as ops_backend
-from tests.helpers import assert_close_torch
+from tests.helpers import assert_close_torch, to_torch
 
 
 def _two_orders(lunar, fn, values):
@@ -93,3 +95,93 @@ def test_backward_seed_types(lunar, ops_backend, wrap):
     y.backward(seed(0.5, "float32"), create_graph=True)
     assert y.grad_tensor.dtype == y.grad.dtype == y.dtype
     assert_close_torch(x.grad_tensor, [2.])
+
+
+@pytest.mark.parametrize("shape", [(1, 3), (3, 1, 1)])
+def test_elu_array_alpha_broadcasts_input(lunar, ops_backend, shape):
+    # y_ij = elu(a_i; alpha_j), so the gradient of a_i sums the axes that alpha added.
+    a = lunar.Tensor([[-0.5], [0.8]], requires_grad=True)
+    alpha = np.array([0.5, 1., 2.]).reshape(shape)
+    ta = to_torch(a.data, requires_grad=True)
+    ty = torch.where(ta > 0, ta, to_torch(alpha) * torch.expm1(ta))
+    expected, = torch.autograd.grad((ty ** 2).sum(), ta, create_graph=True)
+
+    y = lunar.ops.elu(a, ops_backend.xp.asarray(alpha))
+    (y * y).sum().backward(create_graph=True)
+    assert_close_torch(a.grad, expected)
+    assert_close_torch(a.grad_tensor, expected)
+    second, = lunar.autograd.grad(a.grad_tensor.sum(), a)
+    assert_close_torch(second, torch.autograd.grad(expected.sum(), ta)[0])
+
+
+def _torch_focal(x, target, gamma):
+    bce = F.binary_cross_entropy_with_logits(x, target, reduction="none")
+    return bce * (-torch.expm1(-bce)) ** gamma
+
+
+def test_focal_array_gamma_broadcasts_loss(lunar, ops_backend):
+    x = lunar.Tensor([[-0.5], [0.8]], requires_grad=True)
+    target = lunar.Tensor([[1.], [0.]])
+    gamma = np.array([[0.5, 2., 3.]])
+    tx = to_torch(x.data, requires_grad=True)
+    expected, = torch.autograd.grad(_torch_focal(tx, to_torch(target), to_torch(gamma)).mean(), tx,
+                                    create_graph=True)
+    loss = lunar.ops.focal(x, target, gamma=ops_backend.xp.asarray(gamma))
+    modulation = next(t for t in loss._topological_order() if t.grad_fn == "focal_modulation")
+    bce, = modulation._prev
+    # The gradient of an intermediate must have its shape too, not only that of the logits.
+    first, inner = lunar.autograd.grad(loss, (x, bce), create_graph=True)
+    assert inner.shape == bce.shape
+    assert_close_torch(first, expected)
+    second, = lunar.autograd.grad(first.sum(), x)
+    assert_close_torch(second, torch.autograd.grad(expected.sum(), tx)[0])
+
+
+@pytest.mark.parametrize("gamma", [0.5, 1., 1.5, 2., 3.])
+@pytest.mark.parametrize("label", [0., 1.])
+@pytest.mark.parametrize("dtype,limit,smallest", [("float32", 130, 1e-34), ("float64", 800, 1e-290)])
+def test_focal_derivatives_of_confident_logits(lunar, ops_backend, gamma, label, dtype, limit, smallest):
+    logits = np.arange(-limit, limit + 1, dtype=dtype)
+    target = lunar.Tensor(np.full(logits.size, label, dtype=dtype), dtype=dtype)
+    x = lunar.Tensor(logits, dtype=dtype, requires_grad=True)
+    loss = lunar.ops.focal(x, target, gamma=gamma) * logits.size
+    first, = lunar.autograd.grad(loss, x, create_graph=True)
+    second, = lunar.autograd.grad(first.sum(), x)
+    assert first.dtype == second.dtype == dtype
+    assert ops_backend.xp.isfinite(first.data).all()
+    assert ops_backend.xp.isfinite(second.data).all()
+
+    # With margin m = x for the label 1 and m = -x for the label 0, a confident prediction
+    # has bce = q = exp(-m), so f = exp(-k m), k = 1 + gamma. PyTorch returns NaN here.
+    k, sign = 1 + gamma, 2 * label - 1
+    margin = sign * logits.astype("float64")
+    f = np.exp(-k * np.maximum(margin, 0))
+    tail = (margin > 16) & (f > smallest)
+    assert tail.sum() >= 3
+    assert_close_torch(first.data[ops_backend.xp.asarray(tail)], (-sign * k * f)[tail], atol=0)
+    assert_close_torch(second.data[ops_backend.xp.asarray(tail)], (k * k * f)[tail], atol=0)
+
+
+@pytest.mark.parametrize("gamma", [0.5, 2.])
+def test_focal_series_meets_the_quotient(lunar, ops_backend, gamma):
+    # The rule changes from a series to a division at bce = 0.01, i.e. at x = 4.6.
+    x = lunar.Tensor(np.linspace(3, 7, 21), requires_grad=True)
+    tx = to_torch(x.data, requires_grad=True)
+    ones = np.ones(21)
+    value, ref = lunar.ops.focal(x, lunar.Tensor(ones), gamma=gamma), _torch_focal(tx, to_torch(ones), gamma).mean()
+    for _ in range(3):
+        value, = lunar.autograd.grad(value, x, create_graph=True)
+        ref, = torch.autograd.grad(ref, tx, create_graph=True)
+        assert_close_torch(value, ref, atol=0)
+        value, ref = value.sum(), ref.sum()
+
+
+@pytest.mark.parametrize("dtype,size", [("float32", 1e30), ("float64", 1e200)])
+def test_focal_derivatives_of_huge_logits(lunar, ops_backend, dtype, size):
+    # A wrong prediction has f = |x| with the slope sign(x) and no curvature, although x**4 overflows.
+    x = lunar.Tensor([-size, size], dtype=dtype, requires_grad=True)
+    target = lunar.Tensor([1., 0.], dtype=dtype)
+    first, = lunar.autograd.grad(lunar.ops.focal(x, target) * 2, x, create_graph=True)
+    second, = lunar.autograd.grad(first.sum(), x)
+    assert_close_torch(first, [-1., 1.])
+    assert_close_torch(second, [0., 0.])

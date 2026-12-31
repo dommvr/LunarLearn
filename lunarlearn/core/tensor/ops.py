@@ -3974,7 +3974,9 @@ def _elu_impl(a: Tensor, alpha: float = 1.0) -> Tensor:
             data > 0, 1, alpha * xp.exp(xp.minimum(data, 0))
         ),
         name="elu",
-        rules=lambda a: (lambda g, y: g * where(a.data > 0, 1, exp(where(a.data > 0, 0, a)) * alpha),),
+        # An array alpha may broadcast the input, so its gradient sums the added axes.
+        rules=lambda a: (lambda g, y: _sum_to(
+            g * where(a.data > 0, 1, exp(where(a.data > 0, 0, a)) * alpha), a.shape),),
         promote_integral=True,
     )
 
@@ -4659,9 +4661,22 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
             bce, lambda x: -xp.expm1(-x), lambda grad, x: grad * xp.exp(-x),
             "focal_factor", rules=lambda x: (lambda grad, out: grad * exp(-x),),
         )
+        # The derivative of bce/q divides by q**2, which underflows long before q.
+        # For small bce use bce/q = 1 + bce/2 + bce**2/12 - bce**4/720 + ... instead.
+        # Below 0.01 the first omitted term, bce**6/30240, is less than 1e-16.
+        # Constants replace the operands of the unused branch, whose gradient could
+        # otherwise be 0 * inf.
+        small = bce.data < 0.01
+        ratio = where(small, 1, bce) / where(small, 1, q)
+        b = where(small, bce, 0)
+        b2 = b * b
+        ratio = where(small, 1 + b / 2 + b2 / 12 - b2 * b2 / 720, ratio)
+        # For gamma < 1 the derivative of q**gamma is infinite at q = 0. There the
+        # power is a constant, as d(bce)/d(logit) has underflowed to zero as well.
         zero = q.data == 0
-        ratio = where(zero, 1, bce / where(zero, 1, q))
-        return g * q ** gamma * (1 + ratio * gamma * exp(-bce))
+        power = where(zero, q.data ** gamma, where(zero, 1, q) ** gamma)
+        # An array gamma may broadcast the loss, so its gradient sums the added axes.
+        return _sum_to(g * power * (1 + ratio * gamma * exp(-bce)), bce.shape)
 
     with _suppress_activation_hooks():
         bce = _binary_cross_entropy_logits_elements(a, target)
