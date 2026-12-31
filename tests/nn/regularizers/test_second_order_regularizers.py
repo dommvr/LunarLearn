@@ -677,3 +677,88 @@ def test_large_half_precision_jacobian(lunar, gpu, name):
         penalty = reg.Jacobian(lam=1e-4)(model) if name == "jacobian" else layer.pop_activity_penalties()[0]
     assert penalty.dtype == np.float32
     np.testing.assert_allclose(penalty.item(), 9.0, rtol=1e-6)
+
+
+# =====================================================================
+# 7. Batch penalties supplied by Trainer without hooks
+# =====================================================================
+
+class _BatchNet(_Net):
+    """Use the same weights and torch twin without keeping any batch tensors."""
+
+    def forward(self, x, return_activations=False, activations_mode=None):
+        h = self.hidden(x)
+        scores = self.out(h.reshape(h.shape[0], -1))
+        if return_activations:
+            assert activations_mode == "dict"
+            return scores, {"scores": scores}
+        return scores
+
+
+def _check_batch_training(name, kind, accumulation, *, combined=False, **tol):
+    from lunarlearn.nn.deepsupervision import AuxiliaryClassifier, DeepSupervision
+
+    net = _BatchNet(kind, wrap=CheckpointBlock if combined else lambda layer: layer)
+    weights = tuple(w.detach().double().requires_grad_() for w in net.torch_weights())
+    optimizer = torch.optim.SGD(weights, lr=_LR)
+    # Include a short final group. The samples and targets change at every step.
+    count = 2 * accumulation + 1
+    x, y = net.data(count)
+    loss_fn = CrossEntropy(eps=0)
+    trainer = Trainer(net, SGD(learning_rate=_LR), loss_fn)
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    penalty = reg.Jacobian(0.2) if name == "jacobian" else reg.HessianTrace(0.2, probes=2)
+    if combined:
+        penalty = reg.L2(0.1) + penalty
+        net.hidden.activity_regularizer = reg.Activity(0.15, mode="l2")
+        trainer.deep_supervision = DeepSupervision()
+        trainer.deep_supervision.add(AuxiliaryClassifier("scores", lambda z: z, loss_fn, 0.25))
+    trainer.regularization(penalty)
+
+    backend.xp.random.seed(_SEED)
+    batches = []
+    for i in range(count):
+        sl = slice(i * _BATCH, (i + 1) * _BATCH)
+        batches.append((_input(x[sl], tracked=False), _labels(y[sl])))
+        tx, ty = torch.from_numpy(x[sl]), torch.from_numpy(y[sl])
+        probes = _draw_probes([w.shape for w in weights], 2) if name == "hessian" else None
+        main = F.cross_entropy(net.twin(weights, tx), ty)
+        term = _reference_penalty(name, net, weights, tx, ty, probes)
+        loss = main + 0.2 * term
+        if combined:
+            loss = loss + 0.25 * main + 0.15 * net.layer(weights, tx).square().mean()
+            loss = loss + 0.05 * sum(w.square().sum() for w in weights[::2])
+        group_size = min(accumulation, count - i // accumulation * accumulation)
+        (loss / group_size).backward()
+        if (i + 1) % accumulation == 0 or i + 1 == count:
+            optimizer.step()
+            optimizer.zero_grad()
+
+    backend.xp.random.seed(_SEED)
+    trainer.train(batches)
+    assert trainer.trained_steps == 3
+    for p, expected in zip(net.weights, weights, strict=True):
+        assert_close_torch(p.data, expected, **tol)
+    assert net.pop_activity_penalties() == []
+    assert all(not x.requires_grad and x.grad is None for x, _ in batches)
+
+
+@pytest.mark.parametrize("kind", ["mlp", "conv"])
+@pytest.mark.parametrize("name", ["jacobian", "hessian"])
+@pytest.mark.parametrize("combined", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-1033")
+def test_batch_regularizer_sgd(lunar, kind, name, combined):
+    _check_batch_training(name, kind, 2 if combined else 1, combined=combined, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("kind", ["mlp", "conv"])
+@pytest.mark.parametrize("name", ["jacobian", "hessian"])
+@pytest.mark.xfail(strict=True, reason="K-1033")
+def test_batch_regularizer_amp(lunar, gpu, kind, name):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(1024)
+    _check_batch_training(name, kind, 2, **_AMP)
+    assert amp.STATE.scaler.scale == 1024
