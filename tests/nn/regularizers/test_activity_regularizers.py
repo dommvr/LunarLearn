@@ -445,19 +445,8 @@ def test_fisher_logit_matches_torch(out, nodes, reduce):
 
 
 # =====================================================================
-# 6. Contractive needs second-order derivatives (D-008)
+# 6. Contractive: see test_second_order_regularizers.py
 # =====================================================================
-
-def test_contractive_raises_in_training():
-    net = _Net()
-    net.hidden.activity_regularizer = reg.Contractive(0.1)
-    x, y = net.data(1)
-    trainer, _ = _trainer(net)
-    with pytest.raises(NotImplementedError, match=r"(?i)second[- ]order"):
-        trainer.train(_loader(x, y))
-    # Evaluation computes no penalty, so it still works.
-    trainer.evaluate(_loader(x, y))
-
 
 # =====================================================================
 # 7. Weight penalty of the same layer
@@ -567,9 +556,13 @@ def test_aborted_batch_clears_earlier_layer_penalty(without_gc):
     net = _Net()
     recorder = _Recorder()
     net.hidden.activity_regularizer = reg.ActivationHook(recorder)
-    net.out.activity_regularizer = reg.Contractive()
+
+    def failing(A):
+        raise RuntimeError("penalty failed")
+
+    net.out.activity_regularizer = reg.ActivationHook(failing)
     trainer, _ = _trainer(net)
-    with pytest.raises(NotImplementedError, match=r"(?i)second[- ]order"):
+    with pytest.raises(RuntimeError, match="penalty failed"):
         trainer.train(_loader(*net.data(1)))
     assert len(recorder.penalties) == 1
     assert net.model.pop_activity_penalties() == []
