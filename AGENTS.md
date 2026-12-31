@@ -113,7 +113,7 @@ python scripts/remote_gpu.py stop F3.13-amp
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
   i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Przy każdym czasie z GPU podaj model procesora hosta, a na podzie także `nproc` z `check`.
   Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
-- **Wiadomość `[POD]` od właściciela (D-261).** Właściciel podaje nowy pod jedną linią, samą albo razem z promptem zadania:
+- **Wiadomość `[POD]` od właściciela (D-261, D-277).** Właściciel podaje nowy pod jedną linią, samą albo razem z promptem zadania:
   `[POD]: <ID>, ssh root@<IP> -p <PORT> -i <klucz>`. Zanim zaczniesz cokolwiek innego, zapisz podane wartości:
   1. W `$HOME/.ssh/config`, w bloku `Host lunarlearn-gpu`, zmień tylko `HostName` na `<IP>` i `Port` na `<PORT>`. Resztę bloku i pliku zostaw.
      `IdentityFile` pozostaje `~/.ssh/runpod_lunarlearn`: ścieżkę po `-i` pomiń, bo to domyślny tekst z konsoli RunPod. Gdy pliku albo bloku brakuje, utwórz go
@@ -121,7 +121,13 @@ python scripts/remote_gpu.py stop F3.13-amp
   2. Uruchom kolejno:
      `python scripts/remote_gpu.py pod --id <ID>`, `python scripts/remote_gpu.py pod --address <IP> <PORT>` i `python scripts/remote_gpu.py pod`.
      Sprawdź, że ostatnia komenda wypisuje podane ID i adres.
-  3. Podaj właścicielowi zapisane ID i adres, a potem wykonaj resztę wiadomości. Gdy zawiera samą linię `[POD]`, zakończ: bez `check`, testów, zmian w repo i commita.
+  3. Sprawdź połączenie: `python scripts/remote_gpu.py check --wait 60` (zwykle poniżej minuty). Robisz to zawsze, także gdy wiadomość zawiera samą linię `[POD]`.
+  4. Podaj właścicielowi zapisane ID i adres oraz wynik testu, w osobnym wierszu:
+     - kod 0: `Połączenie: JEST`, z nazwą GPU, procesorem hosta i `nproc`;
+     - kod 3: `Połączenie: JEST, ale brakuje środowiska na podzie`;
+     - kod 255: `Połączenie: BRAK`, z komunikatem błędu SSH. Dalej postępuj według punktu „Brak połączenia”;
+     - inny kod: podaj go razem z komunikatem i nie pisz, że pod jest gotowy.
+  5. Wykonaj resztę wiadomości. Gdy zawiera samą linię `[POD]`, zakończ: bez `setup`, testów, zmian w repo i commita.
 
   Gdy w linii brakuje ID, IP albo portu, albo adres to proxy `ssh.runpod.io`, niczego nie zapisuj i poproś o poprawną linię. Gdy nie możesz zapisać `~/.ssh/config`
   (np. w sandboksie), wykonaj pkt 2 i zgłoś to: skrypt korzysta z adresu z `pod --address`, nie z `HostName` i `Port` w configu.

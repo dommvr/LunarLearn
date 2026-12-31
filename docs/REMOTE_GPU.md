@@ -175,6 +175,7 @@ Pod tworzysz i zatrzymujesz sam (D-090). Agent go nie włącza ani nie zatrzymuj
    [POD]: <ID poda>, ssh root@<IP> -p <PORT> -i ~/.ssh/id_ed25519
    ```
    Agent poprawi `HostName` i `Port` w `~/.ssh/config` oraz zapisze ID i adres skryptem (AGENTS.md §4.1, D-261). Ścieżkę po `-i` pomija, bo klucz podaje config.
+   Potem uruchomi `check` i napisze `Połączenie: JEST` albo `Połączenie: BRAK` (D-277).
    Ręcznie zrobisz to samo tak:
    ```powershell
    python scripts/remote_gpu.py pod --id <ID poda>
