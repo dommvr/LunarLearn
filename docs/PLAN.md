@@ -587,13 +587,14 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.11e | T+N | Krótkie, **zamyka temat kar w `Trainer`**: `mu`, `logvar`, `last_input` i `last_output` z ostatniego forward nie trafiają do stanu modelu (D-290) | wczytanie do nowego i używanego modelu, stare pliki | K-1039 (Z-326) | Codex · high |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
 | F8.12a | T+N | Warunkowe, krótkie: część F8.12 odłożona z powodu zmiany `requires_grad` przy żywej pochodnej z `checkpoint` (D-284). Po F8.10, sesji 4 | przebieg bez `checkpoint`, pętla torch | K-1027, K-894 (część odłożona) | Codex · high |
+| F8.12b | T+N | Krótkie: R1 z każdą stratą GAN i skończone `d_loss` kar w AMP (D-292) | pętla torch, AMP przy S = 65536 | K-1040 (Z-327, Z-328) | Codex · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.14 | F | Przykład `examples/04_tiny_stories.py` i loader `load_tiny_stories` (D-227) | strata walidacji, próbki ocenione przez właściciela | Z-277 | Codex · high, pod RTX 4090 |
 | F8.15 | R | Punkt kontrolny F8 → rozpisanie F9 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
-F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.11 niczego nie odłożyło, więc F8.11a nie ma. F8.11 → F8.11b, przed F8.15, w dowolnej kolejności wobec F8.12 (D-286). F8.11b → F8.11c → F8.11d → F8.11e, także przed F8.15 i niezależnie od F8.12 (D-288, D-289, D-290). F8.11e jest ostatnim zadaniem tej serii, F8.11f nie będzie. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.11 niczego nie odłożyło, więc F8.11a nie ma. F8.11 → F8.11b, przed F8.15, w dowolnej kolejności wobec F8.12 (D-286). F8.11b → F8.11c → F8.11d → F8.11e, także przed F8.15 i niezależnie od F8.12 (D-288, D-289, D-290). F8.11e jest ostatnim zadaniem tej serii, F8.11f nie będzie. F8.12 niczego nie odłożyło, więc F8.12a nie ma. F8.12 → F8.12b, przed F8.15 (D-292). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
 Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
@@ -747,6 +748,8 @@ K-1010: kara zwrócona przez `ActivationHook` jako liczba działa w segmencie ja
 **F8.11e — statystyki kar poza stanem modelu** (Z-326, K-1039, D-290). `InformationBottleneck` wymaga atrybutów `mu` i `logvar`, a bezpośrednie `Jacobian()(model)` atrybutów `last_input` i `last_output`. Model przypisuje je w `forward`, więc trafiają do `state_dict` jak bufory. Taki stan nie wczytuje się do nowego modelu ani do modelu po partii innego rozmiaru. Po zadaniu te cztery nazwy nie są stanem, gdy trzymają wynik forward, a stare pliki wczytują się dalej. Reguła jest wąska celowo: inne tensory zostają buforami, bo `DINO.center` też jest wynikiem operacji. Zadanie zamyka temat, bez kolejnych zadań i propozycji.
 
 **F8.12 — kary WGAN-GP i R1** w `nn/gans/utils.py` (K-894) po F8.10. Dziś przy włączonym gradiencie zgłaszają `NotImplementedError` (D-204). Wyrocznia: pętla torch z `create_graph=True` i trening GAN z karą na mieszaninie gaussów. Z AMP norma gradientu wejścia jest liczona po odskalowaniu (K-255, F7.13N). Bez zmian `requires_grad` przy żywej pochodnej z `checkpoint`, taka część idzie do F8.12a (D-284).
+
+**F8.12b — R1 z każdą stratą i skończone `d_loss` w AMP** (Z-327, Z-328, K-1040, D-292). Kara skaluje sumę ocen D, więc przy S = 65536 pochodna w float16 się przepełnia i `GAN.step` zwraca `d_loss = inf` przy skończonej stracie. Po zadaniu kara skaluje średnią, jak główna strata. R1 działa z każdą stratą, bo Mescheder i in. (2018) badają ją ze stratą `vanilla`. WGAN-GP dalej wymaga `wasserstein`. Wyrocznia: pętla torch.
 
 **F8.13 — kwantyzacja: odmrożenie** (D-009, K-021, K-198, K-475). `quantization/` (ok. 270 linii) jest zamrożone od F0. Zadanie T, N: najpierw testy fake quantization (8 i 4 bity, STE) wobec wzoru i `torch.fake_quantize_per_tensor_affine`, potem naprawa. Dane dla slotu `quantization.error` eksportuje W8.
 
@@ -1811,7 +1814,9 @@ Oprócz punktów szablonu sprawdź:
 
 #### F8.12a — kary GAN: część odłożona z F8.12 (T+N, warunkowe)
 
-**Tylko jeśli F8.12 coś odłożyło (D-284).** Po F8.10 E, sesji 4 (krok 12e, K-1027). W przeciwnym razie zadania nie ma.
+**Niepotrzebne: F8.12 niczego nie odłożyło** (STATUS.md, „Przegląd F8.12-C”). Prompt zostaje jako zapis.
+
+Tylko jeśli F8.12 coś odłożyło (D-284). Po F8.10 E, sesji 4 (krok 12e, K-1027). W przeciwnym razie zadania nie ma.
 
 **Agent · effort:** Codex · high
 
@@ -1823,6 +1828,29 @@ Zakres: wyłącznie części odłożone z F8.12, w plikach z zakresu F8.12. Nie 
 COMMIT 1 — testy: odłożone scenariusze ze zmianą `requires_grad` lub `frozen` przy żywej pochodnej z `checkpoint`, wobec torch bez segmentu i przebiegu bez `checkpoint` (CPU float64, `gpu` float32).
 COMMIT 2 — naprawa: usuń tymczasowy błąd i dokończ odłożoną część. Zamknij K, które F8.12 zostawiło otwarte.
 Kontrola czułości: gradient odmrożonych wag pominięty, stan `requires_grad` nieprzywrócony.
+```
+
+#### F8.12b — R1 z każdą stratą i skończone `d_loss` w AMP (T+N, krótkie)
+
+Osobne zadanie przed F8.15, bo punkt kontrolny (typ R) nie zmienia kodu. Nie zależy od F8.12a ani od sesji 4 F8.10. Bez osobnego przeglądu, F8.15 sprawdza zamknięcie K-1040.
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.12b (typ T+N, krótkie). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.12b w §4 oraz w docs/STATUS.md D-284, D-291, D-292, K-1040, Z-327, Z-328 i sekcję „Przegląd F8.12-C”.
+Zakres testów: tests/nn/gans/. Zakres naprawy: lunarlearn/nn/gans/utils.py i gan.py. Nie zmieniaj `amp/` ani `core/`. Ograniczenie z D-284 obowiązuje.
+Dwa commity: testy, potem naprawa.
+
+Zmiany (D-292):
+- K-1040: w treningu ze skalowaniem straty `_input_gradient` różniczkuje `scale_loss(suma ocen / N)`, a po `amp.unscale` mnoży gradient przez N w precyzji głównej. Bez skalowania i w pomiarze pod `no_grad` droga zostaje jak dziś, bitowo.
+- R1 (`mode_gp="r1"`) działa z `vanilla`, `lsgan`, `hinge` i `wasserstein`. WGAN-GP (`mode_gp="standard"`) dalej wymaga `loss="wasserstein"`, a `ValueError` podaje karę i stratę. Konstruktor i `step` sprawdzają to samo, także po zmianie `gamma_gp`, `mode_gp` lub straty. Popraw docstring `GAN`.
+
+COMMIT testów:
+- `GAN.step` z R1 i każdą z czterech strat wobec pętli torch, kilka kroków, CPU float64; jedna strata inna niż `wasserstein` także z AMP;
+- AMP przy S = 65536: `d_loss` skończone i zgodne z torch dla obu kar, D bez przepełnienia w głównej stracie, gradienty wag D zgodne z torch;
+- właściciel zgodził się na zmianę `test_non_wasserstein_penalty` i `test_penalty_enabled_later` (D-292): błąd dotyczy już tylko `standard`, a przypadki R1 przechodzą do testów wobec torch. Innych testów nie zmieniaj.
+Na koniec `python scripts/check.py affected --base <ostatni commit przed zadaniem>`.
+Kontrola czułości: pominięte mnożenie przez N, pochodna sumy zamiast średniej, `standard` dopuszczone z `vanilla`, R1 po cichu pominięte poza `wasserstein`, brak kontroli w `step`.
 ```
 
 #### F8.13 — kwantyzacja: testy (T)
@@ -1892,9 +1920,10 @@ Po pomiarze napisz właścicielowi krótko, że pomiar CPU się skończył i mo�
 
 Dodatkowo:
 - sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
-- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002, K-1009, K-1010, K-1032, K-1035, K-1036, K-1037, K-1038, K-1039 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
+- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002, K-1009, K-1010, K-1032, K-1035, K-1036, K-1037, K-1038, K-1039, K-1040 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
 - lokalnie na GTX 1060: znajdź przyczynę K-1012 (M3 po M2 w jednym procesie `benchmark.py` ok. 3× wolniejszy, z kernelami i bez) i sprawdź, czy występuje też na RTX 4090. Poprawkę skryptu zaproponuj jako osobne S;
+- skaler AMP w GAN (Z-327), skryptem poza repo na GTX 1060: ile kroków D i G pomija `DynamicLossScaler` ze wzrostem co 5 dobrych kroków (w F8.12-C 35 ze 120 kroków D, także bez kary) i co daje rzadszy wzrost, np. co 100 i 2000 kroków. Zmierz też M2 lub M3 z AMP. Zmianę wartości domyślnej tylko zaproponuj właścicielowi;
 - DDPM (K-999, Z-302), skryptem poza repo: trening z `test_eight_gaussians` na ziarnach 2026–2030, 42, 7 i 123, potem dla każdego modelu energia EMA i bieżących wag na co najmniej 8 wspólnych próbach szumu. Podaj rozrzut różnicy i zaproponuj właścicielowi, czy warunek `averaged <= current` zostaje. Testu nie zmieniaj;
 - sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
 - oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził, zwłaszcza w zadaniach [PLAN] F8.7 i F8.10;
@@ -2164,3 +2193,4 @@ Commit: "W{n}: ...".
 | 2026-12-31 | F8.11b-C: Z-324. Nowe krótkie zadanie F8.11c (K-1035–K-1037) po F8.11b i przed F8.15, bez osobnego przeglądu. F8.15 sprawdza też te trzy K. | Właściciel przyjął propozycję (D-288). |
 | 2026-12-31 | F8.11c: Z-325. Nowe krótkie zadanie F8.11d (K-1038) po F8.11c i przed F8.15, bez osobnego przeglądu. F8.15 sprawdza też K-1038. | Właściciel przyjął propozycję (D-289). |
 | 2026-12-31 | F8.11d: Z-326 z węższą regułą. Nowe krótkie zadanie F8.11e (K-1039) po F8.11d i przed F8.15, bez przeglądu i bez kontynuacji. F8.15 sprawdza też K-1039. | Właściciel przyjął propozycję i chce zamknąć temat (D-290). |
+| 2027-01-01 | F8.12-C: Z-327 i Z-328. Nowe krótkie zadanie F8.12b (K-1040, R1 z każdą stratą) po F8.12 i przed F8.15, bez osobnego przeglądu. F8.12a oznaczone jako niepotrzebne. F8.15 sprawdza też K-1040 i mierzy wzrost skali AMP. | Właściciel przyjął propozycje (D-292). |
