@@ -871,3 +871,70 @@ def test_fold_rejects_a_wrong_column_count(lunar, gpu):
     lunar.use_gpu(warmup=False)
     with pytest.raises(ValueError):
         utils.col2im(gpu.ones((4, 10)), (1, 1, 4, 4), 2, 1)
+
+
+@pytest.mark.parametrize("name,args", [("rotary", ()), ("gelu", (np.dtype("float32"), True, False)),
+                                       ("swish", (np.dtype("float32"), False)),
+                                       ("swiglu", (np.dtype("float32"), True))])
+def test_fusions_are_built_once(gpu, name, args):
+    # A new fused function on every call would trace the Python code again.
+    build = getattr(kernels, f"_{name}_kernel")
+    assert build(*args) is build(*args)
+
+
+def test_rotary_half_uses_full_precision_angles(lunar, gpu):
+    # e * cos - o * sin nearly cancels for some pairs. Tables rounded to half would
+    # leave an error of up to 1024 * 2**-11, far above the rounding of the result.
+    lunar.use_gpu(warmup=False)
+    x = lunar.Tensor(np.full((64, 32), 1024), dtype="float16", requires_grad=True)
+    y = _rotate_pairs(x, 7)
+    y.backward(x.data)
+    ref = to_torch(np.full((64, 32), 1024.0), requires_grad=True)
+    expected = _torch_rotary(ref)
+    expected.backward(ref.detach())
+    assert y.grad_fn == "rotary" and y.dtype == x.grad.dtype == np.float16
+    half = np.finfo("float16").eps
+    assert_close_torch(y, expected, rtol=half, atol=1e-3)
+    assert_close_torch(x.grad, ref.grad, rtol=half, atol=1e-3)
+
+
+@pytest.mark.parametrize("kind", ["broadcast", "dtypes", "frozen gate", "frozen value"])
+def test_swiglu_unequal_operands(lunar, gpu, kind):
+    # The fusion needs equal shapes and dtypes. A frozen operand must not receive .grad.
+    lunar.use_gpu(warmup=False)
+    a, b = np.random.default_rng(42).normal(size=(2, 3, 4))
+    if kind == "broadcast":
+        b = b[:1]
+    gate = lunar.Tensor(a, dtype="float32" if kind == "dtypes" else "float64", requires_grad=kind != "frozen gate")
+    value = lunar.Tensor(b, dtype="float64", requires_grad=kind != "frozen value")
+    y = _swiglu(gate, value)
+    y.sum().backward()
+    # Start from the stored gate, which is rounded for float32.
+    refs = [to_torch(gpu.asnumpy(t.data).astype("float64"), requires_grad=t.requires_grad) for t in (gate, value)]
+    expected = torch.nn.functional.silu(refs[0]) * refs[1]
+    expected.sum().backward()
+    assert y.dtype == np.float64
+    # Half of the gate path runs in float32 for mixed dtypes.
+    rtol, atol = (1e-4, 1e-5) if kind == "dtypes" else (1e-6, 1e-8)
+    assert_close_torch(y, expected, rtol=rtol, atol=atol)
+    for ours, ref in zip((gate, value), refs, strict=True):
+        if ref.requires_grad:
+            assert ours.grad.shape == ours.shape and ours.grad.dtype == ours.dtype
+            assert_close_torch(ours.grad, ref.grad, rtol=rtol, atol=atol)
+        else:
+            assert ours.grad is None
+
+
+def test_layernorm_array_epsilon_is_copied(lunar, gpu):
+    # A differentiable backward rebuilds the statistics, so it needs the epsilon of the forward.
+    lunar.use_gpu(warmup=False)
+    values, upstream = np.random.default_rng(42).normal(size=(2, 3, 5))
+    layer = LayerNorm()
+    layer.epsilon = gpu.asarray(0.125)
+    x = lunar.Tensor(values, requires_grad=True)
+    y = layer(x)
+    layer.epsilon[...] = 5
+    g, = lunar.autograd.grad(y, x, gpu.asarray(upstream), create_graph=True)
+    ref = to_torch(values, requires_grad=True)
+    expected = torch.nn.functional.layer_norm(ref, (5,), eps=0.125)
+    assert_close_torch(g, torch.autograd.grad(expected, ref, to_torch(upstream))[0])
