@@ -336,6 +336,15 @@ def test_hessian_trace_skips_frozen_weights(lunar, owner):
     _check(penalty, 0.3 * _hutchinson(loss, refs, draws), [net.weights[i] for i in trained], refs)
 
 
+def test_hessian_trace_skips_frozen_master(lunar):
+    # Layers use a detached copy of a frozen weight, but a direct use of the master keeps its graph.
+    model = _Weights()
+    model.a.frozen = True
+    penalty = reg.HessianTrace(lam=0.5)(
+        model, lambda out, y: ops.sum(model.a.master ** 4) + ops.sum(out[1] ** 2), 0, 0)
+    assert penalty.item() == pytest.approx(0.5 * 4)
+
+
 def test_hessian_trace_requires_batch(lunar):
     net = _Net()
     with pytest.raises(ValueError, match="loss_fn, X, y"):
