@@ -7,6 +7,7 @@ import pytest
 import torch
 from torch import nn
 
+import lunarlearn
 from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.container import ModuleList, Sequential
@@ -1242,3 +1243,224 @@ def test_integer_state_loads_into_buffers(lunar, device):
     assert mean.dtype == np.float64 and count.dtype == np.int64
     np.testing.assert_array_equal(backend.to_device(mean, "cpu"), [[-2, 7]])
     np.testing.assert_array_equal(backend.to_device(count, "cpu"), [8, 9])
+
+
+# ============================================================================
+# Statistics of the last forward pass are not state (D-290)
+# ============================================================================
+
+_STATISTICS = ("mu", "logvar", "last_input", "last_output")
+
+
+def _statistics_model(base, declared=False, block=False, finish=lambda t: t):
+    """Encoder that keeps the attributes read by InformationBottleneck and Jacobian.
+
+    finish maps each statistic before the assignment, and block runs the whole
+    encoder, including these assignments, inside CheckpointBlock.
+    """
+    class Encoder(base):
+        def __init__(self):
+            super().__init__()
+            if declared:
+                self.mu = self.logvar = self.last_input = self.last_output = None
+            self.trainable = True
+            self.to_mu, self.to_logvar = Dense(2), Dense(2)
+            self.to_mu.initialize((3,))
+            self.to_logvar.initialize((3,))
+            self.center = Tensor(np.zeros((1, 2)))
+
+        def forward(self, x):
+            self.last_input = x
+            self.mu, self.logvar = finish(self.to_mu(x)), finish(self.to_logvar(x))
+            self.last_output = finish(self.mu * self.logvar)
+            # A running mean is the result of an operation too, but it is state.
+            self.center = 0.9 * self.center + 0.1 * self.mu.detach().mean(axis=0, keepdims=True)
+            return self.last_output
+
+    encoder = Encoder()
+    return (CheckpointBlock(encoder) if block else encoder), encoder
+
+
+def _run_statistics(model, batch, mode="forward"):
+    x = Tensor(np.random.default_rng(batch).normal(size=(batch, 3)), requires_grad=mode != "no_grad")
+    if mode == "no_grad":
+        with backend.no_grad():
+            model(x)
+        return
+    out = model(x)
+    if mode == "backward":
+        out.sum().backward()
+
+
+def _statistics_target(target, *args, **kwargs):
+    """Return a new model or one that has just seen a batch of another size."""
+    model, encoder = _statistics_model(*args, **kwargs)
+    if target != "new":
+        _run_statistics(model, 5, target)
+    return model, encoder
+
+
+def _check_statistics_load(model, encoder, state, source, strict=True):
+    before = {name: vars(encoder)[name] for name in _STATISTICS if name in vars(encoder)}
+    values = {name: value.data.copy() for name, value in before.items() if value is not None}
+    assert model.load_state_dict(state, strict=strict) == ([], [])
+    after = {name: vars(encoder)[name] for name in _STATISTICS if name in vars(encoder)}
+    assert after.keys() == before.keys()
+    assert all(after[name] is value for name, value in before.items())
+    for name, value in values.items():
+        np.testing.assert_array_equal(after[name].data, value)
+    for get in (lambda m: m.to_mu.W, lambda m: m.to_logvar.b, lambda m: m.center):
+        np.testing.assert_array_equal(get(encoder).data, get(source).data)
+
+
+@pytest.mark.parametrize("target", ["new", "forward", "no_grad"])
+@pytest.mark.parametrize("mode", ["forward", "backward", "no_grad"])
+@pytest.mark.parametrize("block", [False, True], ids=["plain", "checkpoint"])
+@pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])
+@pytest.mark.parametrize("base", [Module, BaseLayer])
+@pytest.mark.xfail(strict=True, reason="K-1039")
+def test_forward_statistics_are_not_state(lunar, base, declared, block, mode, target):
+    model, source = _statistics_model(base, declared, block)
+    _run_statistics(model, 3, mode)
+    state = model.state_dict()
+    saved = state["block"] if block else state
+    assert not saved.keys() & set(_STATISTICS)
+    assert {"to_mu", "to_logvar", "center"} <= saved.keys()
+    _check_statistics_load(*_statistics_target(target, base, declared, block), state, source)
+
+
+@pytest.mark.parametrize("base", [
+    pytest.param(Module, marks=pytest.mark.xfail(strict=True, reason="K-1039")), BaseLayer])
+def test_declared_statistics_before_forward(lunar, base):
+    source, _ = _statistics_model(base, declared=True)
+    assert not source.state_dict().keys() & set(_STATISTICS)
+
+
+# clone() and astype() return the values of an operation as well.
+@pytest.mark.parametrize("finish", [Tensor.clone, lambda t: t.astype("float32")], ids=["clone", "astype"])
+@pytest.mark.parametrize("mode", ["forward", "no_grad"])
+@pytest.mark.parametrize("base", [Module, BaseLayer])
+@pytest.mark.xfail(strict=True, reason="K-1039")
+def test_copied_forward_statistics_are_not_state(lunar, base, mode, finish):
+    model, source = _statistics_model(base, finish=finish)
+    _run_statistics(model, 3, mode)
+    state = model.state_dict()
+    assert not state.keys() & set(_STATISTICS)
+    _check_statistics_load(*_statistics_target("no_grad", base, finish=finish), state, source)
+
+
+@pytest.mark.parametrize("entries", ["tensor", "none"])
+@pytest.mark.parametrize("via_file", [False, True], ids=["dict", "npz"])
+@pytest.mark.parametrize("target", ["new", "forward", "no_grad"])
+@pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("base", [Module, BaseLayer])
+def test_statistics_of_older_files_are_skipped(lunar, request, tmp_path, base, strict, declared, target, via_file, entries):
+    if not (base is Module and declared and target == "new" and entries == "none"):
+        request.applymarker(pytest.mark.xfail(strict=True, reason="K-1039"))
+    source, _ = _statistics_model(base)
+    _run_statistics(source, 3)
+    state = source.state_dict()
+    for name in _STATISTICS:
+        value = np.full((3, 2), 7.)
+        state[name] = None if entries == "none" else {
+            "data": value, "grad": value if name == "mu" else None, "requires_grad": True}
+    if via_file:
+        lunarlearn.save(state, tmp_path / "old.npz")
+        state = lunarlearn.load(tmp_path / "old.npz")
+    model, encoder = _statistics_target(target, base, declared)
+    _check_statistics_load(model, encoder, state, source, strict)
+
+
+def _constant_model(base, name, value):
+    class Constant(base):
+        def __init__(self):
+            super().__init__()
+            setattr(self, name, value)
+
+    return Constant()
+
+
+def _raw(value):
+    return value if isinstance(value, np.ndarray) else value.data
+
+
+# A plain Tensor called last_input is always the input of the last forward pass.
+@pytest.mark.parametrize("name,kind", [
+    (name, kind) for name in _STATISTICS for kind in (Parameter, Tensor, np.array)
+    if (name, kind) != ("last_input", Tensor)
+])
+@pytest.mark.parametrize("base", [Module, BaseLayer])
+def test_constants_under_statistic_names_are_state(lunar, base, name, kind):
+    source = _constant_model(base, name, kind([[1., -2.]]))
+    target = _constant_model(base, name, kind([[0., 0.]]))
+    before = getattr(target, name)
+    state = source.state_dict()
+    assert name in state
+    assert target.load_state_dict(state) == ([], [])
+    np.testing.assert_array_equal(_raw(getattr(target, name)), [[1., -2.]])
+    assert type(getattr(target, name)) is type(before)
+
+    del state[name]
+    with pytest.raises(KeyError) as error:
+        target.load_state_dict(state)
+    _paths(str(error.value), name)
+    with pytest.raises(ValueError, match="shape"):
+        _constant_model(base, name, kind([0., 0., 0.])).load_state_dict(source.state_dict())
+
+
+@pytest.mark.parametrize("base", [Module, BaseLayer])
+def test_copied_constant_is_state(lunar, base):
+    # Copying a leaf does not make it a result of the forward pass.
+    source = _constant_model(base, "mu", Tensor([1., -2.]).astype("float32").clone())
+    target = _constant_model(base, "mu", Tensor([0., 0.]))
+    assert target.load_state_dict(source.state_dict()) == ([], [])
+    np.testing.assert_array_equal(target.mu.data, [1., -2.])
+
+
+@pytest.mark.parametrize("kind", [Parameter, np.array])
+@pytest.mark.parametrize("base", [Module, BaseLayer])
+def test_unknown_weight_under_statistic_name_is_unexpected(lunar, base, kind):
+    state = _constant_model(base, "mu", kind([1., 2.])).state_dict()
+    with pytest.raises(KeyError) as error:
+        _constant_model(base, "other", None).load_state_dict(state)
+    _paths(str(error.value), "mu")
+
+
+def test_array_loads_into_declared_statistic_name(lunar):
+    # A buffer created in the first forward pass has only a None placeholder before it.
+    target = _constant_model(Module, "mu", None)
+    state = _constant_model(Module, "mu", np.array([1., 2.])).state_dict()
+    assert target.load_state_dict(state) == ([], [])
+    np.testing.assert_array_equal(target.mu, [1., 2.])
+
+
+class _LazyEncoder(BaseLayer):
+    """Weights and statistics both appear in the first forward pass."""
+
+    def __init__(self):
+        super().__init__(trainable=True)
+
+    def initialize(self, input_shape):
+        self.W = Parameter(np.random.randn(input_shape[-1], 2))
+
+    def forward(self, x):
+        if self.W is None:
+            self.initialize(x.shape)
+        self.last_input, self.mu = x, x @ self.W.to_compute()
+        return self.mu
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["current", "older"])
+@pytest.mark.xfail(strict=True, reason="K-1039")
+def test_deferred_load_without_statistics(lunar, old):
+    source, target = _LazyEncoder(), _LazyEncoder()
+    source(Tensor(np.ones((3, 4))))
+    state = source.state_dict()
+    if old:
+        state["mu"] = {"data": np.ones((3, 2)), "grad": None, "requires_grad": True}
+    assert target.load_state_dict(state) == ([], [])
+    x = Tensor(np.arange(20.).reshape(5, 4))
+    out = target(x)
+    np.testing.assert_array_equal(target.W.data, source.W.data)
+    np.testing.assert_array_equal(out.data, x.data @ source.W.data)

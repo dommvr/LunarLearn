@@ -18,6 +18,7 @@ from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD
 from lunarlearn.nn.regularizers import L2, InformationBottleneck, MaxNorm
+from lunarlearn.train.callbacks import EarlyStopping, ModelEMA
 from lunarlearn.train.trainer import Trainer
 from tests.helpers import assert_close_torch, to_torch
 
@@ -238,3 +239,97 @@ def test_missing_statistics_are_an_error(lunar, missing):
     net(_batches(1)[0][0])
     with pytest.raises(ValueError, match=message):
         InformationBottleneck(_LAM)(net)
+
+
+# ============================================================================
+# mu and logvar of the last batch are not part of the saved state (K-1039)
+# ============================================================================
+
+class _UndeclaredEncoder(_Encoder):
+    """The statistics first appear in forward, as in the InformationBottleneck docstring."""
+
+    def __init__(self):
+        super().__init__()
+        del self.mu, self.logvar
+
+
+def _uneven_batches():
+    """Two batches, the last one shorter, as in a loader without drop_last."""
+    first, (x, y) = _batches(2)
+    return [first, (x[:2], y[:2])]
+
+
+def _check_same_weights(actual, expected):
+    for p, q in zip(actual.weights, expected.weights, strict=True):
+        np.testing.assert_array_equal(p.data, q.data)
+
+
+@pytest.mark.parametrize("used", [False, True], ids=["new", "used"])
+@pytest.mark.parametrize("old", [False, True], ids=["current", "older"])
+@pytest.mark.xfail(strict=True, reason="K-1039")
+def test_resume_without_declared_statistics(lunar, tmp_path, old, used):
+    original = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())
+    original.train(_uneven_batches())
+    state = original.state_dict()
+    assert not state["model"].keys() & {"mu", "logvar"}
+    if old:
+        for name in ("mu", "logvar"):
+            state["model"][name] = {"data": np.ones((2, 2)), "grad": None, "requires_grad": True}
+    lunarlearn.save(state, tmp_path / "trainer.npz")
+    original.train(_uneven_batches(), epochs=3)
+
+    resumed = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())
+    if used:
+        resumed.train(_batches(1))  # The last batch had 3 samples, not 2.
+    resumed.load_state_dict(lunarlearn.load(tmp_path / "trainer.npz"))
+    resumed.train(_uneven_batches(), epochs=3)
+    assert resumed.trained_steps == original.trained_steps == 6
+    _check_same_weights(resumed.model, original.model)
+
+
+@pytest.mark.xfail(strict=True, reason="K-1039")
+def test_early_stopping_restores_model_with_statistics(lunar):
+    # Validation improves only in the first epoch, so later weights must be discarded.
+    class Rising(EarlyStopping):
+        def on_epoch_end(self, trainer, **logs):
+            super().on_epoch_end(trainer, **{**logs, "val_loss": float(logs["epoch"])})
+
+        def on_train_end(self, trainer, **logs):
+            trainer.model(_batches(1)[0][0])  # Another batch size than in the snapshot.
+            super().on_train_end(trainer, **logs)
+
+    stopping = Rising(patience=2)
+    trainer = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())
+    reference = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())
+    reference.model.load_state_dict(trainer.model.state_dict())
+    trainer.register_callbacks(stopping)
+    trainer.train(_uneven_batches(), _uneven_batches(), epochs=5)
+    assert stopping.stopped_epoch == 2
+    assert not stopping.best_weights.keys() & {"mu", "logvar"}
+    reference.train(_uneven_batches())
+    _check_same_weights(trainer.model, reference.model)
+
+    fresh = _UndeclaredEncoder()
+    fresh.load_state_dict(stopping.best_weights)
+    _check_same_weights(fresh, reference.model)
+
+
+@pytest.mark.xfail(strict=True, reason="K-1039")
+def test_model_ema_with_statistics(lunar, tmp_path):
+    ema = ModelEMA(0.5)
+    trainer = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())
+    trainer.register_callbacks(ema)
+    trainer.train(_uneven_batches(), _uneven_batches(), epochs=2)
+    assert not ema.state_dict()["buffers"]
+    lunarlearn.save(ema, tmp_path / "ema.npz")
+
+    # Export the average to a new model, through the state of the trained one.
+    with ema.average_weights(trainer.model):
+        state = trainer.model.state_dict()
+    fresh, restored = _UndeclaredEncoder(), ModelEMA(0.5)
+    fresh.load_state_dict(state)
+    restored.load_state_dict(lunarlearn.load(tmp_path / "ema.npz"))
+    other = _UndeclaredEncoder()
+    restored.copy_to(other)
+    _check_same_weights(fresh, other)
+    assert not np.array_equal(fresh.to_mu.W.data, trainer.model.to_mu.W.data)
