@@ -194,6 +194,46 @@ def scale_loss(loss):
     STATE.loss_scaled = True
     return scaled
 
+def unscale(grad):
+    """Divide a gradient of a scaled loss by S so that a loss can use its true value.
+
+    The derivative of S * L is S * dL/dx. A penalty such as mean(||g||**2) would
+    otherwise contain S**2, and scaling the final loss would multiply it by S again.
+    The division is recorded in the graph, so the penalty can be differentiated.
+    Unlike `unscale_grads`, which divides `Parameter.grad` in place before the
+    optimizer step, this function leaves all gradients of the model unchanged.
+
+    Args:
+        grad (Tensor): Gradient of any shape from `autograd.grad` on a scaled loss.
+
+    Returns:
+        Tensor: grad / S of the same shape in the master dtype (float32 by default),
+        converted before the division, because small float16 values would round to
+        zero. If no loss was scaled since `update_scale()`, `grad` itself.
+
+    Notes:
+        Call it before `update_scale()`, which may change S. An overflow in `grad`
+        makes the penalty and then the weight gradients non-finite, so
+        `step_if_ready` skips the step and `update_scale` reduces S.
+
+    Example:
+        >>> from lunarlearn.amp import amp
+        >>> from lunarlearn.core import autograd, ops
+        >>> x.requires_grad = True
+        >>> with amp.autocast():
+        ...     loss = loss_fn(model(x), y)
+        >>> g, = autograd.grad(amp.scale_loss(loss), x, create_graph=True)
+        >>> g = amp.unscale(g)                          # dL/dx without S
+        >>> penalty = ops.mean(ops.sum(g * g, axis=1))  # mean(||g||**2)
+        >>> amp.scale_loss(loss + 0.1 * penalty).backward()
+        >>> amp.step_if_ready(optimizer, model)
+        >>> amp.update_scale()
+    """
+    if not STATE.loss_scaled:
+        return grad
+    with _suspend_casting():
+        return grad.to(dtype=backend.DTYPE) / STATE.scaler.scale
+
 def unscale_grads(model):
     """Unscale a model's gradients once before optional clipping.
 
