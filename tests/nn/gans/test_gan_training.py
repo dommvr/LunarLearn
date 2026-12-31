@@ -12,7 +12,10 @@ from lunarlearn.nn.optim.optimizers import Adam
 
 
 @pytest.mark.slow
-def test_eight_gaussians(lunar):
+@pytest.mark.parametrize("r1", [
+    False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)),
+])
+def test_eight_gaussians(lunar, r1):
     # Seeds 0, 1, 2: 8/8 modes each, 96.2%, 94.5%, 97.4% within 4 sigma.
     # Keep one run in the slow suite (about 40 s on the i5).
     seed = 0
@@ -22,18 +25,26 @@ def test_eight_gaussians(lunar):
     centers = np.stack([np.cos(angles), np.sin(angles)], axis=1)
     sigma = 0.09  # 4 sigma < sin(pi/8), so the eight disks are disjoint.
     g = Sequential(Dense(64, "relu"), Dense(64, "relu"), Dense(2))
-    d = Sequential(
-        SpectralNorm(Dense(64)),
-        LeakyReLU(alpha=0.2),
-        SpectralNorm(Dense(64)),
-        LeakyReLU(alpha=0.2),
-        SpectralNorm(Dense(1)),
-    )
+    if r1:
+        # Seed 0, same eight disks and acceptance thresholds as the spectral baseline.
+        d = Sequential(Dense(64), LeakyReLU(alpha=0.2), Dense(64), LeakyReLU(alpha=0.2), Dense(1))
+        gan = GAN(
+            g, d, Adam(0.001, beta1=0.0, beta2=0.9), Adam(0.002, beta1=0.0, beta2=0.9),
+            loss="wasserstein", mode_gp="r1", gamma_gp=0.1, ema_decay=0.98,
+        )
+    else:
+        d = Sequential(
+            SpectralNorm(Dense(64)),
+            LeakyReLU(alpha=0.2),
+            SpectralNorm(Dense(64)),
+            LeakyReLU(alpha=0.2),
+            SpectralNorm(Dense(1)),
+        )
+        gan = GAN(
+            g, d, Adam(0.001, beta1=0.5), Adam(0.002, beta1=0.5), gamma_gp=0, ema_decay=0.98
+        )
     g(Tensor(np.ones((2, 2))))  # Isolate convergence from lazy initialization (K-897).
-    gan = GAN(
-        g, d, Adam(0.001, beta1=0.5), Adam(0.002, beta1=0.5), gamma_gp=0, ema_decay=0.98
-    )
-    for _ in range(2500):
+    for _ in range(1300 if r1 else 2500):
         real = centers[rng.integers(8, size=128)] + rng.normal(0, sigma, (128, 2))
         gan.step(Tensor(real), 2, enable_amp=False)
 
