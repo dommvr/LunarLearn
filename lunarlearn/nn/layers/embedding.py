@@ -84,6 +84,9 @@ class Embedding(BaseLayer):
             padding = x.data == self.padding_idx
 
             def mask_padding(grad):
+                if isinstance(grad, Tensor):
+                    # create_graph=True: keep the mask in the graph of the gradient
+                    return ops.where(padding[..., None], 0, grad)
                 masked = grad.copy()
                 masked[padding] = 0
                 return masked
