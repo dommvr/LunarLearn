@@ -8,20 +8,21 @@ import numpy as np
 from lunarlearn.core.backend import backend
 
 
-def usable(*arrays):
+def usable(*arrays, allow_half=False):
     """Check kernel eligibility from metadata alone.
 
     Args:
         *arrays: Input and output arrays, of any shape.
+        allow_half (bool): Also accept float16 for fusions computing in float32.
 
     Returns:
         bool: True if kernels are enabled and all arrays are on the GPU
-        with the same float32 or float64 dtype.
+        with a common supported dtype (float32 or float64 by default).
     """
     if not backend.CUSTOM_KERNELS or not arrays or backend.device_of(arrays[0]) != "gpu":
         return False
     dtype = arrays[0].dtype
-    return dtype in (np.float32, np.float64) and all(
+    return (dtype in (np.float32, np.float64) or (allow_half and dtype == np.float16)) and all(
         backend.device_of(a) == "gpu" and a.dtype == dtype for a in arrays[1:]
     )
 
@@ -213,3 +214,37 @@ def _col2im_kernel():
         total = acc;
         """, "lunarlearn_col2im",
     )
+
+
+# Rotate a pair as a complex product, writing both coordinates in one pass.
+# The transpose rotation uses the same cosine and the opposite sine.
+@cache
+def _rotary_kernel():
+    import cupy
+
+    @cupy.fuse(kernel_name="lunarlearn_rotary")
+    def rotate(even, odd, cosine, sine, sign, real, imag):
+        signed = sine * sign
+        real[...] = even * cosine - odd * signed
+        imag[...] = even * signed + odd * cosine
+
+    return rotate
+
+
+def rotary(x, cosine, sine, inverse=False):
+    """Rotate adjacent features of a CuPy array of shape (..., length, 2 * pairs).
+
+    Args:
+        x (cupy.ndarray): Features or upstream gradient.
+        cosine, sine (cupy.ndarray): Tables (length, pairs), at least float32.
+        inverse (bool): Negate angles for backward. Defaults to False.
+
+    Returns:
+        cupy.ndarray: Rotated values with the shape and dtype of x.
+    """
+    import cupy
+
+    out = cupy.empty_like(x)
+    sign = cosine.dtype.type(-1 if inverse else 1)
+    _rotary_kernel()(x[..., ::2], x[..., 1::2], cosine, sine, sign, out[..., ::2], out[..., 1::2])
+    return out

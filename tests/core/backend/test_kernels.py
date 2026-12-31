@@ -7,14 +7,151 @@ import pytest
 import torch
 
 from lunarlearn.amp import amp
-from lunarlearn.core.backend import kernels
+from lunarlearn.core.backend import backend, kernels
 from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, GroupNorm, InstanceNorm, LayerNorm
 from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
 from lunarlearn.nn.optim.schedulers import CosineAnnealing
-from tests.helpers import assert_close_torch, to_torch
+from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs
+from tests.helpers import assert_close_torch, check_grad, to_torch
 
 pytestmark = pytest.mark.gpu
+
+
+def _torch_rotary(x):
+    length, dim = x.shape[-2:]
+    angles = torch.outer(torch.arange(7, 7 + length, dtype=x.dtype),
+                         10000 ** (-torch.arange(0, dim, 2, dtype=x.dtype) / dim))
+    pairs = torch.view_as_complex(x.reshape(*x.shape[:-1], -1, 2))
+    return torch.view_as_real(pairs * torch.polar(torch.ones_like(angles), angles)).flatten(-2)
+
+
+_FUSIONS = [
+    ("rotary", partial(_rotate_pairs, start_pos=7), _torch_rotary, 1),
+]
+
+
+@pytest.mark.parametrize("name,fn,reference,count", _FUSIONS)
+@pytest.mark.parametrize("precision", ["float64", "float32", "float16", "amp"])
+def test_fusion_values_and_gradients(lunar, gpu, name, fn, reference, count, precision):
+    lunar.use_gpu(warmup=False)
+    mixed = precision == "amp"
+    lunar.set_dtype("float64" if precision == "float64" else "float32")
+    lunar.set_mixed_precision(mixed)
+    dtype = "float32" if mixed else precision
+    half = mixed or dtype == "float16"
+    rng = np.random.default_rng(42)
+    shapes = [(2, 1, 2), (2, 3, 5, 32)] if name == "rotary" else [(0, 4), (1,), (3, 5, 7)]
+    for shape in shapes:
+        # Use the same representable operands and seed for both paths and float64 torch.
+        values = rng.normal(size=(count + 1, *shape)).astype("float16" if half else dtype)
+        if name != "rotary" and values[0].size >= 10:
+            values[0].flat[:10] = [0, -1e-6, 1e-6, -40, 40, -300, 300, -1e4, 1e4, np.nan]
+        inputs = [to_torch(v.astype("float64"), requires_grad=True) for v in values[:-1]]
+        expected = reference(*inputs)
+        expected.backward(to_torch(values[-1].astype("float64")))
+        targets = [expected, *(t.grad for t in inputs)]
+        for enabled in (False, True):
+            xs = [lunar.Tensor(v, dtype=dtype, requires_grad=True) for v in values[:-1]]
+            with lunar.custom_kernels(enabled), amp.autocast(enabled=mixed):
+                out = fn(*xs)
+            with lunar.custom_kernels(not enabled):
+                out.backward(gpu.asarray(values[-1], dtype=out.dtype))
+            actual = [out.data, *(x.grad for x in xs)]
+            assert all(x.grad.dtype == x.dtype for x in xs)
+            if not enabled:
+                plain = actual
+                continue
+            assert out.grad_fn == name
+            for result, original, ref in zip(actual, plain, targets, strict=True):
+                assert result.dtype == original.dtype
+                if not half:
+                    assert_close_torch(result, ref)
+                    assert_close_torch(result, original)
+                    continue
+                target = ref.detach().numpy()
+                got, old = gpu.asnumpy(result), gpu.asnumpy(original)
+                np.testing.assert_array_equal(np.isnan(got), np.isnan(target))
+                finite = np.isfinite(target)
+                # Compare L2 errors. Overflow in the unfused half cube may give a NaN.
+                error = np.linalg.norm(got[finite] - target[finite])
+                previous = np.linalg.norm(np.nan_to_num(old[finite] - target[finite], nan=np.inf))
+                assert np.isfinite(error) and error <= previous
+
+
+@pytest.mark.parametrize("name,fn,reference,count", _FUSIONS)
+def test_fusion_dispatch(lunar, gpu, monkeypatch, name, fn, reference, count):
+    lunar.use_gpu(warmup=False)
+    values = np.random.default_rng(1).normal(size=(count, 2, 4))
+    check_grad(fn, values)
+    factory = getattr(kernels, f"_{name}_kernel")
+    calls = []
+
+    def observe(*args):
+        assert allowed
+        calls.append(args)
+        return factory(*args)
+
+    monkeypatch.setattr(kernels, f"_{name}_kernel", observe)
+    allowed = False
+    for device, dtype in (("cpu", "float64"), ("gpu", "int32"), ("gpu", "float64")):
+        xs = [lunar.Tensor(v, device=device, dtype=dtype, requires_grad=dtype == "float64") for v in values]
+        with lunar.custom_kernels(device == "cpu" or dtype == "int32"):
+            out = fn(*xs)
+        assert out.device == device
+        if out.requires_grad:
+            out.sum().backward()
+    allowed = True
+    seen = []
+    xs[0].register_activation_hook(seen.append)
+    out = fn(*xs)
+    assert len(seen) == 1 and seen[0] is out and len(calls) == 1
+    with lunar.custom_kernels(False):
+        out.sum().backward()
+    assert len(calls) == 2
+    with backend.no_grad():
+        result = fn(*xs)
+    assert not result.requires_grad and not result._prev
+
+
+@pytest.mark.parametrize("name,fn,reference,count", _FUSIONS)
+@pytest.mark.parametrize("precision", ["float64", "float32", "amp"])
+def test_fusion_second_order(lunar, gpu, name, fn, reference, count, precision):
+    lunar.use_gpu(warmup=False)
+    mixed = precision == "amp"
+    lunar.set_dtype("float32" if mixed else precision)
+    lunar.set_mixed_precision(mixed)
+    values = np.random.default_rng(7).normal(size=(count, 2, 4)).astype("float32" if mixed else precision)
+    refs = [to_torch(v, requires_grad=True) for v in values]
+    target = reference(*refs)
+    first = torch.autograd.grad(target.square().sum(), refs, create_graph=True)
+    second = torch.autograd.grad(sum(g.sum() for g in first), refs)
+    for enabled in (False, True):
+        xs = [lunar.Tensor(v, requires_grad=True) for v in values]
+        seen, grads = [], []
+        if enabled:
+            xs[0].register_activation_hook(seen.append)
+            xs[0].register_grad_hook(grads.append)
+        with lunar.custom_kernels(enabled), amp.autocast(enabled=mixed):
+            y = fn(*xs)
+        g = lunar.autograd.grad((y * y).sum(), xs, create_graph=True)
+        if enabled:
+            assert len(seen) == len(grads) == 1
+        h = lunar.autograd.grad(sum(t.sum() for t in g), xs)
+        for result, ref in zip(g + h, first + second, strict=True):
+            if mixed:
+                assert_close_torch(result, ref, rtol=5e-3, atol=5e-3)
+            else:
+                assert_close_torch(result, ref)
+
+
+def test_rotary_cached_positions(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    x = lunar.Tensor(np.random.default_rng(42).normal(size=(2, 3, 7, 32)))
+    full = _rotate_pairs(x, 0)
+    for i in range(7):
+        token = _rotate_pairs(x[..., i:i + 1, :], i)
+        gpu.testing.assert_array_equal(token.data, full.data[..., i:i + 1, :])
 
 
 @pytest.mark.parametrize("optimizer", [Adam, AdamW])

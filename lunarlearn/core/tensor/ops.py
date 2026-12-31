@@ -295,6 +295,33 @@ def _record_backward(out, backward, *parents, rules=None):
     else:
         _record_checkpoint_inputs(out, *parents)
 
+def _record_fusion(out, backward, composite, *parents):
+    """Keep the fast array backward and one joint replay rule for all operands."""
+    _record_backward(out, backward, *parents)
+    if out.requires_grad:
+        out._tensor_rules = _composite_rule(composite, *parents)
+    return _apply_activation_hooks(out, *parents)
+
+
+def _composite_rule(fn, *parents):
+    """Replay the unfused forward only when a differentiable gradient is requested."""
+    from lunarlearn.amp import amp
+    from .utils import _backend_settings, _replay_autocast, _replay_backend
+
+    settings = _backend_settings()
+    casting = amp.STATE.enabled, amp.STATE.compute_dtype
+
+    def replay(grad, out, needed):
+        # The outer pass runs hooks and combines all uses of each input.
+        # Stop here even if one of the inputs depends on another.
+        with _replay_backend(settings), _replay_autocast(*casting), backend.custom_kernels(False):
+            result = fn(*parents)
+        contributions = result._backpropagate(grad, stop_at=set(parents), create_graph=True)
+        return contributions.items()
+
+    return replay
+
+
 def _linear_node(x, apply, adjoint, name):
     """Apply L to x. The derivative of L is L, so each reverse pass swaps L and L.T."""
     data = apply(x.data)
