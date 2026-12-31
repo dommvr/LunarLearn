@@ -12,9 +12,7 @@ from lunarlearn.nn.optim.optimizers import Adam
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("r1", [
-    False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)),
-])
+@pytest.mark.parametrize("r1", [False, True])
 def test_eight_gaussians(lunar, r1):
     # Seeds 0, 1, 2: 8/8 modes each, 96.2%, 94.5%, 97.4% within 4 sigma.
     # Keep one run in the slow suite (about 40 s on the i5).

@@ -6,7 +6,7 @@ from lunarlearn.amp.loss_scaler import _read_scalars
 from lunarlearn.core import ops
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.gans.ganloss import GANLoss
-from lunarlearn.nn.gans.utils import _PENALTY_MODES, _SECOND_ORDER_MESSAGE, gradient_penalty, sample_noise
+from lunarlearn.nn.gans.utils import _PENALTY_MODES, gradient_penalty, sample_noise
 from lunarlearn.nn.layers import (
     Activation,
     BatchNorm1D,
@@ -127,12 +127,11 @@ class GAN:
         d_opt (BaseOptimizer): Optimizer of D.
         loss (str): GANLoss mode: "vanilla" (default), "lsgan", "hinge" or "wasserstein".
         mode_gp (str): Gradient penalty, "r1" (default) or "standard" (WGAN-GP).
-        gamma_gp (float): Penalty weight. Only 0.0 (default) is supported until F8:
-            training with a penalty needs second-order derivatives. Wrap the
-            layers of D in SpectralNorm to limit its slope instead. The default
-            used to be 10.0. It was skipped without notice for losses other than
-            "wasserstein", and there the penalty was a constant whose auxiliary
-            backward pass added a wrong gradient to the weights of D.
+        gamma_gp (float): Penalty weight, default 0.0 (disabled). Positive weights
+            require loss="wasserstein". R1 adds gamma_gp / 2 times the mean
+            squared input gradient norm on real samples. WGAN-GP adds gamma_gp
+            times the mean squared deviation of that norm from one on random
+            interpolations. The extra forward uses D in training mode.
         use_ema (bool): Track an average of the weights of G, default True.
         ema_decay (float): Coefficient d of the average in [0, 1), default 0.999.
             See ModelEMA for how to match it to the number of steps.
@@ -143,7 +142,6 @@ class GAN:
 
     Raises:
         ValueError: If loss, mode_gp, gamma_gp or ema_decay is invalid.
-        NotImplementedError: If gamma_gp is positive.
 
     Example:
         GAN has no state of its own, so save its parts together after a step.
@@ -180,8 +178,7 @@ class GAN:
             raise ValueError(f"mode_gp must be one of {_PENALTY_MODES}, got {mode_gp!r}")
         if not gamma_gp >= 0:
             raise ValueError(f"gamma_gp must be non-negative, got {gamma_gp!r}")
-        if gamma_gp > 0:
-            raise NotImplementedError(f"gamma_gp={gamma_gp!r}: {_SECOND_ORDER_MESSAGE}")
+        self._validate_penalty(loss, gamma_gp)
         if use_ema:
             ModelEMA(ema_decay)  # Reject an invalid decay before training starts.
         self.G = generator
@@ -194,6 +191,11 @@ class GAN:
         self.gamma_gp = gamma_gp
         self.use_ema = use_ema
         self.ema_decay = ema_decay
+
+    @staticmethod
+    def _validate_penalty(loss, gamma_gp):
+        if gamma_gp > 0 and loss != "wasserstein":
+            raise ValueError(f"gamma_gp={gamma_gp!r} requires loss='wasserstein', got {loss!r}")
 
     def _update_ema(self):
         if self.G_ema is None:
@@ -243,10 +245,12 @@ class GAN:
 
         Returns:
             dict: Python floats "d_loss" (last update of D) and "g_loss",
-            without the AMP loss scale and without activity penalties.
+            without the AMP loss scale and without activity penalties. The
+            discriminator loss includes the gradient penalty when enabled.
 
         Raises:
-            ValueError: If d_steps is less than 1.
+            ValueError: If d_steps is less than 1 or the penalty conflicts with loss.
+            NotImplementedError: If the penalty needs an unsupported second derivative.
             RuntimeError: If gradients are disabled, for example inside no_grad().
         """
         if not backend.is_grad_enabled():
@@ -254,6 +258,7 @@ class GAN:
             raise RuntimeError("GAN.step() needs gradients to train. Call it outside no_grad().")
         if d_steps < 1:
             raise ValueError(f"d_steps must be at least 1, got {d_steps!r}")
+        self._validate_penalty(self.loss.mode, self.gamma_gp)
         self.G.train()
         self.D.train()
         batch_size = real_batch.shape[0]
@@ -278,9 +283,12 @@ class GAN:
 
                 d_loss, _ = self.loss(d_real, d_fake)
                 if self.gamma_gp > 0:
-                    d_loss = d_loss + gradient_penalty(
+                    gp = gradient_penalty(
                         self.D, real_batch, fake if self.mode_gp == "standard" else None,
                         gamma=self.gamma_gp, mode=self.mode_gp, enable_amp=enable_amp)
+                    # Keep both the loss and its scaled derivative in master precision.
+                    with amp._suspend_casting():
+                        d_loss = d_loss + gp
                 self._backward(d_loss, self.D)
                 amp.step_if_ready(self.d_opt, self.D)
                 amp.update_scale()

@@ -27,7 +27,6 @@ def test_default_gamma(lunar):
 
 @pytest.mark.parametrize("loss", ["vanilla", "hinge", "lsgan"])
 @pytest.mark.parametrize("mode", ["standard", "r1"])
-@pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)
 def test_non_wasserstein_penalty(lunar, mode, loss):
     with pytest.raises(ValueError, match="wasserstein"):
         _gan(loss=loss, gamma_gp=2, mode_gp=mode)
@@ -54,7 +53,6 @@ def _penalty(mode, dispatch, real, fake, enable_amp=False):
 @pytest.mark.parametrize("precision", [
     "cpu", pytest.param("gpu", marks=pytest.mark.gpu), pytest.param("amp", marks=pytest.mark.gpu),
 ])
-@pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)
 def test_weight_gradient(lunar, request, monkeypatch, mode, dispatch, precision):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     mixed = precision == "amp"
@@ -121,7 +119,6 @@ def _torch_penalty(disc, points, mode, gamma):
 
 
 @pytest.mark.parametrize("mode", ["standard", "r1"])
-@pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)
 def test_penalized_steps(lunar, mode):
     g, gen = _linear_pair(3, 2)
     d = Sequential(Dense(5, "tanh"), Dense(1))
@@ -251,7 +248,6 @@ def test_measurement_with_activity_penalty(lunar, mode):
 
 
 @pytest.mark.parametrize("dispatch", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)
 def test_missing_fake(lunar, dispatch):
     x = Tensor(np.ones((3, 2)))
     with backend.no_grad(), pytest.raises(ValueError, match="fake"):
@@ -261,7 +257,6 @@ def test_missing_fake(lunar, dispatch):
 
 
 @pytest.mark.parametrize("mode", ["standard", "r1"])
-@pytest.mark.xfail(strict=True, reason="K-894", raises=NotImplementedError)
 def test_penalty_enabled_later(lunar, mode):
     gan = _gan(mode_gp=mode)
     gan.gamma_gp = 10.0
