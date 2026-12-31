@@ -578,7 +578,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
 | F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157, K-1007, K-1008 (Z-308) | Codex · xhigh, C: Claude Code · high |
 | F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
-| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). Sesja 3 zaczyna się od K-1017 i K-1018 (krok 8a, D-276). Sesja 3a naprawia błędy z przeglądu sesji 3 (kroki 12a–12c, D-281), a sesja 3b po przeglądzie sesji 3a (krok 12d, D-282). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016, K-1021–K-1026 (Z-318, Z-319, Z-320) | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
+| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). Sesja 3 zaczyna się od K-1017 i K-1018 (krok 8a, D-276). Sesja 3a naprawia błędy z przeglądu sesji 3 (kroki 12a–12c, D-281), a sesja 3b po przeglądzie sesji 3a (krok 12d, D-282). Sesja 4 zaczyna się od K-1027 (krok 12e, D-283). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016, K-1021–K-1027 (Z-318, Z-319, Z-320, Z-321) | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1579,6 +1579,7 @@ Zmiana w `core/`: pełna kontrola przed każdym commitem z kodem biblioteki i wo
 Sesja 3 zaczyna się od kroku 8a (K-1017, K-1018, D-276): przeczytaj te wpisy i „Przegląd F8.10-C, sesja 2” w docs/STATUS.md.
 Sesja 3a to kroki 12a, 12b i 12c (K-1021–K-1024, D-281): przeczytaj te wpisy, Z-318, Z-319 i „Przegląd F8.10-C, sesja 3” w docs/STATUS.md. Stop w kroku 12b nie zwalnia z kroku 12c. Nie zaczynaj sesji 4.
 Sesja 3b to krok 12d (K-1025, K-1026, D-282): przeczytaj te wpisy, Z-320 i „Przegląd F8.10-C, sesja 3a” w docs/STATUS.md. Nie zaczynaj sesji 4.
+Sesja 4 zaczyna się od kroku 12e (K-1027, D-283), potem kroki 13 i 14: przeczytaj te wpisy, Z-321 i „Przegląd F8.10-C, sesja 3b” w docs/STATUS.md. Stop w kroku 12e nie zwalnia z kroku 13.
 Przekroczenie 3% odkłada krok i nie przerywa sesji (D-275, §4 planu). Raport zacznij od kroków odłożonych i kosztu łącznego wobec 1bfc102.
 ```
 
@@ -1991,3 +1992,4 @@ Commit: "W{n}: ...".
 | 2026-12-31 | F8.7-C sesji 4 i 5: Z-317. Sesja 6 planu F8.7 zaczyna się od kroku 16a (GELU, Swish i SwiGLU w AMP przy `create_graph=True`, K-1019). | Właściciel przyjął propozycję (D-279). |
 | 2026-12-31 | F8.10-C sesji 3: Z-318 i Z-319. Nowa sesja 3a planu F8.10 (kroki 12a–12c, K-1021–K-1024), bez poda, przed F8.11 i F8.12. Prompty F8.10-E i F8.10-C obejmują tę sesję. | Właściciel przyjął propozycje (D-281). |
 | 2026-12-31 | F8.10-C sesji 3a: Z-320. Nowa sesja 3b planu F8.10 (krok 12d, K-1025, K-1026), bez poda, przed F8.11 i F8.12. Prompty F8.10-E i F8.10-C obejmują tę sesję. | Właściciel przyjął propozycję (D-282). |
+| 2026-12-31 | F8.10-C sesji 3b: Z-321. Krok 12e (K-1027) na początku sesji 4 planu F8.10. Prompt F8.10-E obejmuje ten krok. | Właściciel przyjął propozycję (D-283). |
