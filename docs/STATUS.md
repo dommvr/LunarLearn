@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja 2026-12-31 — F8.10 E, sesja 3a. K-1021–K-1024 naprawione, Z-318 i Z-319 zrealizowane. Bez kroków odłożonych.
+Ostatnia aktualizacja 2026-12-31 — przegląd F8.10-C sesji 3a. K-1021–K-1024 potwierdzone jako naprawione. Nowe K-1025 (regresja z kroku 12b) i K-1026, propozycja Z-320 (pilna). Trzy nowe testy. Bez kroków odłożonych i regresji czasu.
 
 ---
 
@@ -14,9 +14,54 @@ Ostatnia aktualizacja 2026-12-31 — F8.10 E, sesja 3a. K-1021–K-1024 naprawio
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.10-C po sesji 3a** (Claude Code · xhigh), kroki 12a–12c, w tym losowe grafy z nieliniowymi hookami w zagnieżdżonym `checkpoint`. F8.11 i F8.12 mogą się zacząć. **F8.7 E, sesja 6** (Codex · xhigh, pod RTX 4090), kroki 16a i 17–18 (Z-317, K-1019, D-279) przed F8.10 E, sesją 4 (kroki 13–14). Nie prowadzić planów F8.7 i F8.10 równolegle. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **Decyzja właściciela o Z-320** (K-1025, K-1026, mała poprawka `checkpoint`, najlepiej przed F8.11 i F8.12). Przegląd F8.10-C po sesji 3a wykonany. Bez tej poprawki F8.11 i F8.12 też mogą się zacząć, jeśli nie zmieniają `requires_grad` przy żywej pochodnej segmentu. **F8.7 E, sesja 6** (Codex · xhigh, pod RTX 4090), kroki 16a i 17–18 (Z-317, K-1019, D-279) przed F8.10 E, sesją 4 (kroki 13–14). Nie prowadzić planów F8.7 i F8.10 równolegle. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatni komplet** F8.10 E po sesji 3a, `check.py full` na `22ffb8a + uncommitted changes` (krok 12c), i5-4460 i GTX 1060. CPU 22 487, wolne CPU 158, GPU 13 881 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 415 s. Dodatkowo wolne GPU z zakresu 7 passed w 28,82 s. |
+| Testy | **Ostatni komplet** F8.10-C po sesji 3a, `check.py full` na `ae323af + uncommitted changes` (nowe testy w `test_second_order_replay.py`), i5-4460 i GTX 1060. CPU 22 492, wolne CPU 158, GPU 13 886 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 414 s. Dodatkowo wolne GPU z zakresu 7 passed w 33,20 s. |
+
+### Przegląd F8.10-C, sesja 3a (2026-12-31)
+
+Claude Code, `ff905c8..ae323af`, kroki 12a–12c Codexa (`a6e15b2`, `22ffb8a`, `ae323af`). Intel Core i5-4460, GTX 1060, bez poda. **Jedna uwaga poważna (K-1025, regresja z kroku 12b), jedna drobna (K-1026).** Propozycja Z-320. K-1021–K-1024 pozostają zamknięte. Biblioteka i dotychczasowe testy bez zmian.
+
+**Losowe grafy z nieliniowymi hookami w `checkpoint`** (float64, zagnieżdżenie do 3 poziomów, wejścia przechwycone, hooki g²/(g²+1), 1,5g i tanh, dwie żywe pochodne, przebieg z grafem i bez, końcowy `backward`, czyli trzeci rząd). Porównanie z torch `use_reentrant=False`, torch bez segmentu i LunarLearn bez segmentu, łącznie z liczbą wywołań hooków.
+
+| Seria | Grafy z segmentem | Niezgodne | Maks. błąd względny |
+|---|---:|---:|---|
+| CPU, z hookami | 39 | 0 | 1,2e−13 |
+| GTX 1060, z hookami | 17 | 0 | 3,5e−13 |
+| CPU, bez hooków, także sigmoid, softmax i elu | 72 | 0 | 1,8e−14 |
+
+- H·v przez zagnieżdżone segmenty wobec różnic skończonych (krok 1e−5, 16 ziaren): maks. błąd względny 8,7e−7.
+- **Ograniczenie, nie błąd.** Nieliniowy hook na wyniku `sigmoid` daje inną drugą pochodną niż w torch, także bez segmentu. Reguła `g*y*sigmoid(-a)` z planu prowadzi część drogi bezpośrednio do wejścia, a torch całą przez wynik. Bez hooka wyniki są równe. Z hookami g·g wartości rosną lawinowo i wzmacniają zaokrąglenia, dlatego seria używa hooków ograniczonych.
+- `inv` w zagnieżdżonym segmencie z `create_graph=True` daje `NotImplementedError` z nazwą operacji.
+
+**Zakres, testy i opisy.** Zmiany mieszczą się w plikach z planu, odstępstwa są w §7. Bez nowego publicznego API. Testy porównują z torch albo przebiegiem bez segmentu, istniejących nie zmieniono. Opisy commitów są poprawne. Krok 12b wymagał, by zmiana zamrożenia między przebiegami działała jak dotąd. Test sprawdza tylko zamrożenie, a odmrożenie zawodzi (K-1025).
+
+**Dopisane testy** w `tests/core/tensor/test_second_order_replay.py` (5 przypadków na urządzenie). `mutate.py --gpu` wykrył 15 z 21 uszkodzeń, po dopisaniu testów pozostałe 6, razem 21/21.
+
+| Uszkodzenie, wcześniej niewykryte | Nowy test |
+|---|---|
+| Druga pochodna nie utrzymuje współdzielonego powtórzenia | `test_later_derivative_owns_the_replay[reused]` |
+| Pochodna wyższego rzędu nie przejmuje powtórzenia | `…[higher]` |
+| `grad_tensor` nie utrzymuje powtórzenia | `…[stored]` |
+| Referencje nieprzekazywane przez wejście pośrednie segmentu | `…[reused]` |
+| Powtórzenie zapisane na ziarnie użytkownika zamiast na własnym węźle | `test_seed_does_not_own_the_replay` |
+| Zwolnione wyjście trzyma wejście segmentu | `test_released_output_frees_the_segment_input` |
+
+**Zwykły krok.** `compare.py`, wersja `ae323af (clean)`, quick M1–M3 z benchmarku `1bfc102`, 8 procesów na wersję, dwie serie, zmiana mediany w procentach. Gwiazdka oznacza `clear`. **Żaden model nie przekracza 3% w sposób potwierdzony, także łącznie wobec `1bfc102`.**
+
+| Baza, urządzenie, kernele | M1 | M2 | M3 | 100 mnożeń |
+|---|---|---|---|---|
+| `1bfc102`, CPU | −3,0 / −14,8 | −3,7\* / −2,9\* | −7,4\* / −6,6\* | −14,0\* / −12,3\* |
+| `1bfc102`, GTX 1060, wyłączone | +0,1 / +0,2 | −1,0 / −3,7\* | +1,0 / −3,3 | −8,1\* / −4,0 |
+| `1bfc102`, GTX 1060, włączone | −2,8 / −1,3 | −1,7 / +1,6 | −14,9\* / −20,2\* | −1,1 / −2,1 |
+| `ff905c8`, CPU | +21,3 / +6,0 | +0,2 / +0,2 | +0,2 / +0,4 | +0,3 / −0,2 |
+| `ff905c8`, GTX 1060, włączone | +2,0 / +0,2 | +0,7 / +1,7 | +4,1 / +0,4 | +0,4 / −0,2 |
+
+- M1 na CPU ma w obu wersjach dwa typowe czasy procesu, ok. 6,2 i 7,3 ms, więc mediana skacze. Serie samego M1 po 20 procesów: wobec `ff905c8` +15,1% i −0,7% (najszybszy proces +1,9% i −0,4%), wobec `1bfc102` −7,8%. Wszystkie `NOT CLEAR`.
+- Zgodność bitowa z trzech kroków treningu. CPU: wszystkie 246 tablic identyczne z `1bfc102` i `ff905c8`. GTX 1060: M1 i M2 identyczne. M3 bez kerneli różni się od `1bfc102` tylko gradientem embeddingu i jego następstwami. Ten gradient nie powtarza się też między dwoma procesami tej samej wersji, w `1bfc102` również (atomowe dodawanie). Z kernelami dochodzi znana różnica po fuzjach F8.7.
+- Kosztu kary z `checkpoint` nie mierzyłem ponownie.
+
+**Kroki odłożone (D-275).** Brak, tabela w §7 planu jest pusta i nic od nich nie zależy. `F8.10-kandydat-krok-4` (`e1f14b7`) to kopia z sesji 1, już wdrożona w `ae32889`. Nie ma czego przywracać ani odrzucać. Kryterium ukończenia całego zadania ocenia się po sesji 4 (kroki 13–14).
 
 ### F8.10 E, sesja 3a, kroki 12a–12c (2026-12-31)
 
@@ -2118,6 +2163,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.10 E po sesji 3a, `check.py full` na `22ffb8a + uncommitted changes` (krok 12c), i5-4460 i GTX 1060. CPU 22 487, wolne CPU 158, GPU 13 881 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 415 s. Dodatkowo wolne GPU z zakresu 7 passed w 28,82 s.
 - F8.10-C po sesji 3, `check.py full` na `16480d7 + uncommitted changes` (nowy plik testów), i5-4460 i GTX 1060. CPU 22 463, wolne CPU 158, GPU 13 855 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 424 s. Dodatkowo wolne GPU z zakresu 7 passed w 30,78 s.
 
 - F8.10 E po sesji 3, `check.py full` na `ed9f7dc + uncommitted changes` (treść `16480d7` bez dokumentów), i5-4460 i GTX 1060. CPU 22 461, wolne CPU 158, GPU 13 853 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 523 s. Dodatkowo wolne GPU z zakresu 7 passed.
@@ -2763,6 +2809,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1022 | naprawione (F8.10 krok 12c, D-281) | `amp/amp.py:215,234,262,291` | F8.10-C E3, GTX 1060, `16480d7 (clean)`. AMP, S=65536, `x=[[0.1]]`, Dense(1) z W=4 zamrożonym i trenowanym b=0. L=Dense(tanh(x)).sum()/2. Gradient S·L po x z grafem i kara mean(unscale(g)²) dają inf. Po `scale_loss(L + kara).backward()` gradient b jest skończony (32768), bo kara nie zależy od b. Wbrew docstringowi `step_if_ready` wykonuje SGD(0,1), b zmienia się na −0,05, a `update_scale` zostawia 65536. Skaler sprawdza tylko końcowe gradienty trenowanych parametrów. Z-319. |
 | K-1023 | naprawione (F8.10 krok 12a, D-281) | `core/tensor/utils.py:374,534,539,599`, `core/tensor/tensor.py:1128` | F8.10-C E3, CPU i GTX 1060, `16480d7 (clean)`. Segment wywołuje Dense(1, bias=False) z Activity L2 na x=2, odrzuca jego wyjście i zwraca y=x². Waga W wpływa tylko na karę. `grad(y, (x, W))` zwraca (4, None) mimo domyślnego `allow_unused=False` i wywołuje hook na y. Oba tryby `create_graph`. Wspólny węzeł ma sumę zależności wszystkich wyjść. Informacja, które wejścia należą do y, ginie przed walidacją. Z-318. |
 | K-1024 | naprawione (F8.10 krok 12a, D-281) | `core/tensor/utils.py:594`, `core/tensor/tensor.py:974` | F8.10-C E3, CPU i GTX 1060, `16480d7 (clean)`. Segment zwraca x²+h, h=w² ma hook gradientu zapisujący wywołanie. `grad(y, x)` uruchamia ten hook raz, chociaż h nie leży na wybranej drodze. Bez segmentu i z segmentem przy `create_graph=True` zero wywołań. Tablicowy przebieg wywołuje `_replay(grad_out)` bez `needed`, więc filtruje dopiero po wewnętrznych hookach. Z-318. |
+| K-1025 | otwarte | `core/tensor/utils.py:383,387` (`_live_replay`, `_prev`) | F8.10-C E3a, CPU i GTX 1060, float64, `ae323af (clean)`, skutek `22ffb8a` (w `ff905c8` poprawnie). Odmrożenie wejścia przy żywej pochodnej segmentu po cichu gubi jego gradient. x=2, w=3, segment liczy h=w² i y=x²h. `w.requires_grad=False`, `dx=grad(y, x, create_graph=True)`, `w.requires_grad=True`, `y.backward(retain_graph=True)`: `w.grad` to `None`, a bez segmentu 24. `autograd.grad(y, w)` zgłasza „An input was not used”. Przyczyna: powtórzenie wykonane przy zamrożonym w traktuje h jako stałą, a segment używa go dalej, dopóki żyje `dx`. Nie dotyczy `Parameter.frozen`, bo ta zmiana między forwardem a powtórzeniem daje `RuntimeError` (znane, F8.3-C). Z-320. |
+| K-1026 | otwarte, drobne | `core/tensor/utils.py:628`, `core/tensor/tensor.py:125` (`_external_inputs`) | F8.10-C E3a, CPU, istniało przed sesją 3a. Gradient z grafem liczony wewnątrz segmentu: pod `enabled_grad()` y=checkpoint(b³, a), g=grad(y, a, create_graph=True), segment zwraca y+g. Forward działa, a backward zgłasza mylące „used different differentiable inputs”. Bez segmentu i w torch (`use_reentrant=False`) wynik to 20, a gradient 24. Węzły wewnętrznego powtórzenia należą do innego zakresu, więc `_external_inputs` uznaje je za wejścia z zewnątrz. Z `create_graph=False` działa. Z-320. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -2837,3 +2885,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-317 | 2026-12-31 | F8.7-C, Claude Code | **K-1019 na początku sesji 6 F8.7**, mały osobny commit. (1) W `_gelu_impl` zapisać przed domknięciem `half = x.dtype.name == "float16"` i nie trzymać `x`. Na kopii poza repo graf zmalał z 16 do 8 MB. (2) Opcjonalnie: w `create_graph=True` powtarzać Swish i SwiGLU w float32, jak GELU. W AMP błąd drugiej pochodnej wobec torch maleje ok. 2× (Swish 0,042 → 0,023, SwiGLU 1,48 → 0,73, największy z 20 losowych prób). Dziś jest nie gorszy niż bez kerneli i zgodny z D-278, więc to ulepszenie, nie naprawa. | przyjęta (właściciel, 2026-12-31, D-279) → plan F8.7, krok 16a |
 | Z-318 | 2026-12-31 | F8.10-C, Codex | **K-1021, K-1023 i K-1024.** Dodać do F8.10 przed użyciem w F8.11 osobny krok z testami `checkpoint`. Łączyć wkłady z obu dróg na tym samym węźle przed nieliniowym hookiem, np. przez współdzielenie powtórzenia ograniczone do grafu danej pochodnej. Sprawdzić czas życia bez GC i niezależność kolejnych przebiegów. Zachować zależności osobno dla wyjścia i kar na potrzeby walidacji przed hookami. Przekazywać wybór wejść także do tablicowego powtórzenia w `autograd.grad`. | przyjęta (właściciel, 2026-12-31, D-281) → zrealizowana w F8.10 E3a, kroki 12a i 12b |
 | Z-319 | 2026-12-31 | F8.10-C, Codex | **K-1022.** Przed integracją kar z AMP w F8.11–F8.12 uzupełnić krok 9 F8.10. Zapamiętać nieskończoność lub NaN w `unscale(g)` do kontroli przed krokiem, pominąć aktualizację i obniżyć S raz w `update_scale`. Określić zakres przy wspólnej skali kilku modeli. Testować zamrożone W z trenowanym b, następny poprawny krok i czyszczenie stanu. | przyjęta (właściciel, 2026-12-31, D-281) → zrealizowana w F8.10 E3a, krok 12c |
+| Z-320 | 2026-12-31 | F8.10-C, Claude Code | **pilna** (przed F8.11 i F8.12). **K-1025 i K-1026**, mały krok 12d w planie F8.10 (T+N, bez poda). (1) K-1025: `_Replay` pamięta wejścia, które wymagały gradientu przy powtórzeniu. Jeśli segment ma teraz inne takie wejście, `_live_replay` zwraca `None` i segment jest powtarzany. Prototyp poza repo daje poprawne 24, a 170 testów CPU z `test_second_order_replay.py`, `test_second_order_checkpoint.py` i `test_graph_release.py` przechodzi. W tym rzadkim przypadku hook znów dostaje wkłady z obu dróg osobno, co trzeba opisać w docstringu. Test: odmrożenie przez `backward` i `autograd.grad`, z karą aktywacji i bez. (2) K-1026: rekomendacja to czytelny błąd i zdanie w docstringu `checkpoint`, bo F8.11 i F8.12 nie liczą gradientu wewnątrz segmentu. Pełna obsługa wymaga śledzenia zagnieżdżonych zakresów. | nowa |

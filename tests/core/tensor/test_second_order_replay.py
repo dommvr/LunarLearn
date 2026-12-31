@@ -260,3 +260,76 @@ def test_unrelated_derivative_does_not_keep_replay(lunar, ops_backend, without_g
     del dx
     assert all(ref() is None for ref in hidden)
     assert_close_torch(du, [4.])
+
+
+@pytest.mark.parametrize("kind", ["reused", "higher", "stored"])
+def test_later_derivative_owns_the_replay(lunar, ops_backend, kind):
+    """The replay must outlive the derivative that created it while a later one still reads it."""
+    def run(call, reference=False):
+        x = torch.tensor([1.], dtype=torch.float64, requires_grad=True) if reference else lunar.Tensor(
+            [1.], requires_grad=True)
+        grad = torch.autograd.grad if reference else lunar.autograd.grad
+        calls = []
+
+        def segment(v):
+            h = v * v
+            (h.register_hook if reference else h.register_grad_hook)(lambda g: calls.append(1) or g * g)
+            return h * h
+
+        y = call(segment, x * 1)  # an intermediate input, so ownership continues outside
+        if kind == "stored":
+            y.backward(create_graph=True)
+            later = x.grad if reference else x.grad_tensor
+            x.grad = None
+            if not reference:
+                x.zero_grad()
+        else:
+            first, = grad(y, x, create_graph=True)
+            # "reused": a second gradient of y takes over the replay of the first one.
+            # "higher": the derivative of first reads h without visiting the segment.
+            later, = grad(y * y if kind == "reused" else first, x, create_graph=True)
+            del first
+        calls.clear()
+        # One path leads through later, the other through y. Both meet at h before the hook.
+        result, = grad(later * y, x)
+        assert calls == [1]
+        return result
+
+    expected = run(lambda fn, v: torch_checkpoint(fn, v, use_reentrant=False), reference=True)
+    assert_close_torch(run(checkpoint), expected)
+    assert_close_torch(run(lambda fn, v: fn(v)), expected)
+
+
+def test_seed_does_not_own_the_replay(lunar, ops_backend, without_gc):
+    # d(v + 2)/dv = 1, so the gradient equals the seed, which the caller keeps.
+    hidden = []
+
+    def segment(v):
+        h = v + 1
+        hidden.append(weakref.ref(h))
+        return h + 1
+
+    x = lunar.Tensor([1.], requires_grad=True)
+    seed = lunar.Tensor([3.], requires_grad=True)
+    y = checkpoint(segment, x)
+    dx, = lunar.autograd.grad(y, x, grad_outputs=seed, create_graph=True)
+    assert_close_torch(dx, [3.])
+    assert hidden[-1]() is not None
+    del dx
+    assert hidden[-1]() is None
+
+
+def test_released_output_frees_the_segment_input(lunar, ops_backend, without_gc):
+    layer = Dense(1)
+    layer.initialize((1,))
+    layer.activity_regularizer = Activity(0.5, mode="l2")
+    x = lunar.Tensor([[2.]], requires_grad=True)
+    h = x * 2
+    y = checkpoint(layer, h)
+    penalty, = layer.pop_activity_penalties()
+    released = weakref.ref(h)
+    del h
+    assert released() is not None
+    (y.sum() + penalty).backward()
+    assert released() is None
+    assert y.shape == (1, 1)  # The caller still holds both outputs here.
