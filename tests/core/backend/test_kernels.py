@@ -157,6 +157,58 @@ def test_fusion_second_order(lunar, gpu, name, fn, reference, count, precision):
                 assert_close_torch(result, ref)
 
 
+def test_gelu_amp_graph_releases_input_cast(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    x = lunar.Tensor(gpu.ones((64, 128, 512), dtype="float32"), requires_grad=True)
+    pool = gpu.cuda.MemoryPool()
+    with gpu.cuda.using_allocator(pool.malloc), amp.autocast():
+        y = gelu(x)
+        assert y.requires_grad and y.dtype == np.float16
+        assert pool.used_bytes() < 1.5 * y.data.nbytes
+
+
+@pytest.mark.parametrize("name,fn,reference,count", _FUSIONS[1:])
+def test_amp_replay_matches_backward(lunar, gpu, name, fn, reference, count):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    values = np.random.default_rng(42).normal(size=(count, 8, 32))
+    xs = [lunar.Tensor(v, requires_grad=True) for v in values]
+    with lunar.custom_kernels(True), amp.autocast():
+        y = fn(*xs)
+    loss = y.sum()
+    ordinary = lunar.autograd.grad(loss, xs, retain_graph=True)
+    replay = lunar.autograd.grad(loss, xs, create_graph=True)
+    for g, expected in zip(replay, ordinary, strict=True):
+        assert g.dtype == expected.dtype == np.float32
+        assert_close_torch(g, expected)
+
+
+@pytest.mark.parametrize("name,fn,reference,count", _FUSIONS[-2:])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_half_swish_second_derivative_error(lunar, gpu, name, fn, reference, count, mixed):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(mixed)
+    dtype = "float32" if mixed else "float16"
+    values = np.random.default_rng(7).normal(size=(count, 32, 32)).astype(dtype)
+    refs = [to_torch(v.astype("float64"), requires_grad=True) for v in values]
+    first = torch.autograd.grad(reference(*refs).square().sum(), refs, create_graph=True)
+    target = torch.autograd.grad(sum(g.sum() for g in first), refs)
+    errors = []
+    for enabled in (False, True):
+        xs = [lunar.Tensor(v, dtype=dtype, requires_grad=True) for v in values]
+        with lunar.custom_kernels(enabled), amp.autocast(enabled=mixed):
+            y = fn(*xs)
+        g = lunar.autograd.grad((y * y).sum(), xs, create_graph=True)
+        h = lunar.autograd.grad(sum(t.sum() for t in g), xs)
+        errors.append([np.linalg.norm(gpu.asnumpy(t.data) - ref.numpy())
+                       for t, ref in zip(h, target, strict=True)])
+    assert np.all(np.array(errors[1]) <= errors[0])
+
+
 @pytest.mark.parametrize("kind", ["default", "custom", "subclass", "regularizer"])
 def test_swiglu_layer_selection(lunar, gpu, monkeypatch, kind):
     from lunarlearn.nn.layers import Activation

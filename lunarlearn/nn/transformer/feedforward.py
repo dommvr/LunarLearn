@@ -15,6 +15,7 @@ def _swiglu(a, b):
 
 
 def _swiglu_impl(a, b, *, sources):
+    half = a.dtype.name == "float16"
     out = Tensor._from_result(kernels.swiglu(a.data, b.data))
     out.is_leaf = False
     out.grad_fn = "swiglu"
@@ -27,7 +28,16 @@ def _swiglu_impl(a, b, *, sources):
         if value.requires_grad:
             value._accumulate_grad(gb)
 
-    return ops._record_fusion(out, _backward, _swiglu_composite, *sources)
+    def replay(gate, value):
+        from lunarlearn.amp.amp import _suspend_casting
+
+        # Keep both the sigmoid product and the gate multiplication in float32.
+        if half:
+            with _suspend_casting():
+                return _swiglu_composite(gate.to(dtype="float32"), value.to(dtype="float32"))
+        return _swiglu_composite(gate, value)
+
+    return ops._record_fusion(out, _backward, replay, *sources)
 
 
 class FeedForward(BaseLayer):

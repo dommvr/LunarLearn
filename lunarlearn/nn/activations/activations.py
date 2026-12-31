@@ -185,6 +185,7 @@ def swish(x: Tensor, **kwargs) -> Tensor:
 
 
 def _swish_impl(x, *, source):
+    half = x.dtype.name == "float16"
     out = Tensor._from_result(kernels.swish(x.data))
     out.is_leaf = False
     out.grad_fn = "swish"
@@ -192,7 +193,16 @@ def _swish_impl(x, *, source):
     def _backward(grad):
         source._accumulate_grad(kernels.swish(source.data, grad))
 
-    return ops._record_fusion(out, _backward, _swish_composite, source)
+    def replay(value):
+        from lunarlearn.amp.amp import _suspend_casting
+
+        # Match the fused backward's float32 product before rounding.
+        if half:
+            with _suspend_casting():
+                return _swish_composite(value.to(dtype="float32"))
+        return _swish_composite(value)
+
+    return ops._record_fusion(out, _backward, replay, source)
 
 
 def _swish_composite(x, **kwargs):
@@ -248,6 +258,8 @@ def gelu(x: Tensor, approximate: bool = True, **kwargs) -> Tensor:
 
 
 def _gelu_impl(x, approximate, *, source):
+    # Capture only the precision so the temporary AMP cast can be released.
+    half = x.dtype.name == "float16"
     out = Tensor._from_result(kernels.gelu(x.data, approximate))
     out.is_leaf = False
     out.grad_fn = "gelu"
@@ -262,7 +274,7 @@ def _gelu_impl(x, approximate, *, source):
 
         # Differentiating x**3 twice can send x**2 through a half cast
         # before multiplication by the saturated tanh derivative (0 * inf).
-        if x.dtype.name == "float16":
+        if half:
             with _suspend_casting():
                 return _gelu_composite(value.to(dtype="float32"), approximate)
         return _gelu_composite(value, approximate)
