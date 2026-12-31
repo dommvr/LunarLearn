@@ -333,3 +333,84 @@ def test_released_output_frees_the_segment_input(lunar, ops_backend, without_gc)
     (y.sum() + penalty).backward()
     assert released() is None
     assert y.shape == (1, 1)  # The caller still holds both outputs here.
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("activity", [False, True])
+@pytest.mark.parametrize("backward", [False, True])
+def test_unfreeze_with_live_derivative(lunar, ops_backend, nested, activity, backward):
+    def run(call):
+        x = lunar.Tensor([[2.]], requires_grad=True)
+        w = lunar.Tensor([[3.]], requires_grad=True)
+        if activity:
+            layer = Dense(1, bias=False)
+            layer.initialize((1,))
+            layer.W.data[...] = 1
+            layer.activity_regularizer = Activity(0.5, mode="l2")
+
+        def segment(v):
+            h = w * w
+            y = v * v * h
+            return layer(y) if activity else y
+
+        fn = (lambda v: call(segment, v)) if nested else segment
+        y = call(fn, x)
+        if activity:
+            y = y + layer.pop_activity_penalties()[0]
+        w.requires_grad = False
+        dx, = lunar.autograd.grad(y, x, create_graph=True)
+        w.requires_grad = True
+        if backward:
+            y.backward(retain_graph=True)
+            dw = w.grad
+        else:
+            dw, = lunar.autograd.grad(y, w, retain_graph=True)
+        return dx, dw
+
+    reference = run(lambda fn, v: fn(v))
+    for actual, expected in zip(run(checkpoint), reference, strict=True):
+        assert actual is not None
+        assert_close_torch(actual, expected)
+
+
+def test_freeze_keeps_one_hook_sum(lunar, ops_backend):
+    calls = []
+
+    def hook(g):
+        calls.append(g)
+        return g * g
+
+    def segment(v):
+        h = v * v
+        h.register_grad_hook(hook)
+        return h * h + w
+
+    x = lunar.Tensor([1.], requires_grad=True)
+    w = lunar.Tensor([3.], requires_grad=True)
+    y = checkpoint(segment, x)
+    dx, = lunar.autograd.grad(y, x, create_graph=True)
+    calls.clear()
+    w.requires_grad = False
+    (dx + y).backward()
+    # dx = 2x (2h)**2, so the hook sees 16xh + 2h before squaring.
+    assert len(calls) == 1
+    assert_close_torch(calls[0], [18.])
+
+
+@pytest.mark.parametrize("create_graph", [False, True])
+def test_gradient_inside_segment(lunar, ops_backend, create_graph):
+    def segment(a):
+        with ops_backend.enabled_grad():
+            y = checkpoint(lambda b: b ** 3, a)
+            g, = lunar.autograd.grad(y, a, create_graph=create_graph, retain_graph=True)
+            return y + g
+
+    x = lunar.Tensor([2.], requires_grad=True)
+    if create_graph:
+        with pytest.raises(RuntimeError, match="create_graph=True.*outside.*checkpoint"):
+            checkpoint(segment, x)
+    else:
+        y = checkpoint(segment, x)
+        assert_close_torch(y, [20.])
+        y.backward()
+        assert_close_torch(x.grad, [12.])  # g is a constant.

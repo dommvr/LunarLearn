@@ -167,6 +167,11 @@ def _keep_replays(grad, replays):
 
 
 def _retain_graph(retain_graph, create_graph):
+    if create_graph and _checkpoint_scope.get() is not None:
+        raise RuntimeError(
+            "A checkpoint segment cannot compute gradients with create_graph=True. "
+            "Compute the gradient outside checkpoint instead."
+        )
     if retain_graph is None:
         return create_graph
     if create_graph and not retain_graph:

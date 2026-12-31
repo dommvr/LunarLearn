@@ -370,6 +370,7 @@ class _Replay:
     """Recomputed outputs shared by the live derivatives of one segment."""
 
     outputs: tuple
+    boundary: set
 
     def seeds(self, grad):
         if len(self.outputs) == 1:
@@ -381,7 +382,12 @@ class _CheckpointSegment(Tensor):
     """Expose a live replay to the outer pass so each hook sees the full sum."""
 
     def _live_replay(self):
-        return self._replay_ref() if self._replay_ref else None
+        replay = self._replay_ref() if self._replay_ref else None
+        # A frozen input's branch may have been computed entirely as constants.
+        # Freezing more inputs is safe, but unfreezing one needs a fresh graph.
+        if replay is not None and any(t.requires_grad and t not in replay.boundary for t in self._boundary):
+            return None
+        return replay
 
     @property
     def _prev(self):
@@ -517,6 +523,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     saves no memory over an ordinary call and still pays for the second forward.
     Live derivatives share this replay. A later pass adds contributions through
     the output and through its derivatives before running each gradient hook.
+    Unfreezing an input omitted from the replay forces a new replay, so a nonlinear
+    hook on an intermediate receives contributions from the two graphs separately.
+    Compute gradients with create_graph=True outside checkpoint, never inside `fn`.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
@@ -536,7 +545,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
             dictionaries) depends on external differentiable tensors, or the
             segment collected activity penalties. Explicit no_grad() bypasses this check.
             Also raised if an activity penalty is neither a Tensor nor a real number.
-        RuntimeError: During backward, if recomputation uses different differentiable inputs,
+        RuntimeError: If `fn` computes a gradient with create_graph=True.
+            Also during backward, if recomputation uses different differentiable inputs,
             changes the output shape or activity penalties, finds a complex intermediate
             or makes different draws from CuPy's generator.
     """
@@ -641,7 +651,7 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                     contributions = {}
                 keep_graph = create_graph
                 if create_graph:
-                    return contributions.items(), _Replay(outputs)
+                    return contributions.items(), _Replay(outputs, boundary)
                 return contributions.items()
         finally:
             # Ordinary and failed passes release even side results retained by fn.
