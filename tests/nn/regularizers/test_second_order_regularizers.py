@@ -760,3 +760,134 @@ def test_batch_regularizer_amp(lunar, gpu, kind, name):
     lunar.set_scaling_factor(1024)
     _check_batch_training(name, kind, 2, **_AMP)
     assert amp.STATE.scaler.scale == 1024
+
+
+# =====================================================================
+# 8. SharpnessAware: current gradients and the derivative of their norm
+# =====================================================================
+
+def _sharpness(loss, weights):
+    grads = torch.autograd.grad(loss, weights, create_graph=True)
+    return 0.2 * sum(g.square().sum() for g in grads)
+
+
+@pytest.mark.parametrize("detach", [False, True])
+@pytest.mark.parametrize("with_layer", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-1032")
+def test_sharpness_batch_gradient(device, detach, with_layer):
+    net = _BatchNet()
+    x, y = net.data()
+    weights = net.torch_weights()
+    main = F.cross_entropy(net.twin(weights, _reference_input(x)), torch.from_numpy(y))
+    expected = _sharpness(main, weights)
+    # A previous microbatch has already accumulated gradients. Neither read
+    # nor replace them while differentiating the current batch's loss.
+    for p in net.weights:
+        p.grad = backend.xp.full_like(p.data, 7.)
+    inputs = _input(x, tracked=False)
+    penalty = reg.SharpnessAware(0.2, with_layer, detach)
+    actual = penalty.batch_loss(net, inputs, _labels(y), net(inputs), CrossEntropy(eps=0))
+    assert actual.requires_grad == (not detach)
+    if detach:
+        assert_close_torch(actual, expected)
+    else:
+        _check(actual, expected, net.weights, weights)
+    for p in net.weights:
+        assert (p.grad == 7.).all()
+
+
+@pytest.mark.parametrize("owner", ["parameter", "layer", "untracked"])
+@pytest.mark.xfail(strict=True, reason="K-1032")
+def test_sharpness_excludes_frozen_master(lunar, owner):
+    # Direct use of the master keeps the path even when to_compute would detach.
+    layer = Dense(2)
+    layer.initialize((2,))
+    layer.W.data[...] = [[1., -2.], [3., 1.]]
+    layer.b.data[...] = 0.5
+    other = Dense(2)
+    net = Sequential(layer, other)
+    other.initialize((2,))
+    other.W.data[...] = 2.
+    if owner == "untracked":
+        layer.W.requires_grad = False
+    else:
+        (layer if owner == "layer" else layer.W).frozen = True
+    preds = layer.W.master ** 2 + layer.b.master ** 2 + other.W.master ** 2
+    penalty = reg.SharpnessAware(0.2, detach=False).batch_loss(
+        net, None, None, preds, lambda out, y: ops.sum(out)
+    )
+    # Each bias is broadcast over two rows, so dL/db = 4b.
+    expected = 0.2 * (4 * 4**2 + (0 if owner == "layer" else 2 * 2**2))
+    assert penalty.item() == pytest.approx(expected)
+    grad, = autograd.grad(penalty, other.W)
+    np.testing.assert_allclose(grad.data, 0.2 * 8 * other.W.data)
+
+
+def _check_sharpness_training(detach, accumulation, **tol):
+    values = []
+
+    class RecordSharpness(reg.SharpnessAware):
+        def batch_loss(self, *args):
+            result = super().batch_loss(*args)
+            values.append(result.item())
+            return result
+
+    net = _BatchNet(wrap=CheckpointBlock if accumulation > 1 else lambda layer: layer)
+    weights = tuple(w.detach().double().requires_grad_() for w in net.torch_weights())
+    optimizer = torch.optim.SGD(weights, lr=_LR)
+    trainer = Trainer(net, SGD(learning_rate=_LR), CrossEntropy(eps=0))
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    penalty = RecordSharpness(0.2, detach=detach)
+    trainer.regularization(penalty if accumulation == 1 else reg.L2(0.1) + penalty)
+    x, y = net.data(5)
+    batches = []
+    expected = []
+    for group in range(0, 5, accumulation):
+        size = min(5 - group, accumulation)
+        optimizer.zero_grad()
+        for i in range(group, group + size):
+            sl = slice(i * _BATCH, (i + 1) * _BATCH)
+            batches.append((_input(x[sl], tracked=False), _labels(y[sl])))
+            main = F.cross_entropy(net.twin(weights, torch.from_numpy(x[sl])), torch.from_numpy(y[sl]))
+            norm = _sharpness(main, weights)
+            expected.append(norm.item())
+            loss = main + (norm.detach() if detach else norm)
+            if accumulation > 1:
+                loss = loss + 0.05 * sum(w.square().sum() for w in weights[::2])
+            (loss / size).backward()
+        optimizer.step()
+
+    trainer.train(batches)
+    assert trainer.trained_steps == (5 if accumulation == 1 else 3)
+    for p, ref in zip(net.weights, weights, strict=True):
+        assert_close_torch(p.data, ref, **tol)
+    np.testing.assert_allclose(values, expected, **tol)
+
+
+@pytest.mark.parametrize("detach", [False, True])
+@pytest.mark.parametrize("accumulation", [1, 2])
+@pytest.mark.xfail(strict=True, reason="K-1032")
+def test_sharpness_trainer(lunar, detach, accumulation):
+    _check_sharpness_training(detach, accumulation, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("detach", [False, True])
+@pytest.mark.parametrize("scale", [16, 2 ** 15])
+@pytest.mark.xfail(strict=True, reason="K-1032")
+def test_sharpness_trainer_amp(lunar, gpu, detach, scale):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(scale)
+    _check_sharpness_training(detach, 2, **_AMP)
+    assert amp.STATE.scaler.scale == scale
+
+
+@pytest.mark.xfail(strict=True, reason="K-1032")
+def test_sharpness_needs_batch_as_layer_regularizer(lunar):
+    net = _BatchNet()
+    net.hidden.regularizer = reg.SharpnessAware(detach=False)
+    x, y = net.data()
+    with pytest.raises(TypeError, match="SharpnessAware"):
+        Trainer(net, SGD(0.1), CrossEntropy()).train([(_input(x, tracked=False), _labels(y))])
