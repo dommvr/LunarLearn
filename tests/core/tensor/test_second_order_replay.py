@@ -414,3 +414,41 @@ def test_gradient_inside_segment(lunar, ops_backend, create_graph):
         assert_close_torch(y, [20.])
         y.backward()
         assert_close_torch(x.grad, [12.])  # g is a constant.
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_toggle_inputs_between_differentiable_passes(lunar, ops_backend, nested):
+    x, w, z = (lunar.Tensor([v], requires_grad=True) for v in (2., 3., 5.))
+
+    def product(v):
+        h = w * w
+        return v * v * h
+
+    def segment(v):
+        return (checkpoint(product, v) if nested else product(v)) + z * z
+
+    def grad(output, *inputs):
+        return lunar.autograd.grad(output, inputs, create_graph=True)
+
+    y = checkpoint(segment, x)  # y = x**2 * w**2 + z**2
+    # This replay covers all inputs, but does not visit the inner segment. Only the
+    # inner replay made below has w frozen, so the outer one cannot reveal it.
+    dz, = grad(y, z)
+    w.requires_grad = False
+    dx, = grad(y, x)
+    w.requires_grad = True
+    dw, = grad(y, w)
+    assert_close_torch(dw, [24.])  # 2 * x**2 * w
+    for actual, expected in zip(grad(dw, x, w), (24., 8.), strict=True):  # 4xw, 2x**2
+        assert_close_torch(actual, [expected])
+
+    # The other direction: x is frozen, then trained again.
+    x.requires_grad = False
+    dw, = grad(y, w)
+    assert_close_torch(grad(dw, w)[0], [8.])
+    x.requires_grad = True
+    again, = grad(y, x)
+    for actual, expected in zip(grad(again, x, w), (18., 24.), strict=True):  # 2w**2, 4xw
+        assert_close_torch(actual, [expected])
+    assert_close_torch(dx, [36.])
+    assert_close_torch(dz, [10.])
