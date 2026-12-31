@@ -364,17 +364,29 @@ def _checkpoint_forward(scope, fn, args, kwargs, penalty_layers):
     return out, inputs, penalties, dependencies
 
 
+class _CheckpointSegment(Tensor):
+    """Run the array VJP with the same input filter as the differentiable VJP."""
+
+    def _parent_grads(self, grad, needed=None):
+        return self._backward(grad, needed)
+
+
 class _CheckpointOutput(Tensor):
     """One result of a segment with several outputs (the return value and penalties)."""
 
-    def __init__(self, value, segment, index):
+    def __init__(self, value, segment, index, dependencies):
         super().__init__(value.data, dtype=value.dtype, device=value.device, requires_grad=True)
         self.is_leaf = False
         self.grad_fn = "checkpoint"
         self._prev = (segment,)
         self._index = index
+        self._dependencies = dependencies
 
-    def _parent_grads(self, grad):
+    def _unlink(self):
+        self._dependencies = ()
+        super()._unlink()
+
+    def _parent_grads(self, grad, needed=None):
         # Tensor._backpropagate combines contributions with + before visiting the
         # shared segment. Concatenate lists of (output index, gradient) here:
         # shapes and dtypes may differ, and unused outputs contribute nothing.
@@ -529,18 +541,18 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     penalty_layers = tuple(layer for layer, _ in penalties)
     if penalties:
-        segment = Tensor(0.0, device=out.device, requires_grad=bool(inputs))
+        segment = _CheckpointSegment(0.0, device=out.device, requires_grad=bool(inputs))
         for i, (layer, value) in enumerate(penalties, start=1):
-            penalty = _CheckpointOutput(value, segment, i) if dependencies[i] else value.detach()
+            penalty = _CheckpointOutput(value, segment, i, dependencies[i]) if dependencies[i] else value.detach()
             if outer is None:
                 layer._activity_penalties.append(penalty)
             else:
                 outer.penalties.append((layer, penalty))
-        out_cp = _CheckpointOutput(out, segment, 0) if dependencies[0] else out.detach()
+        out_cp = _CheckpointOutput(out, segment, 0, dependencies[0]) if dependencies[0] else out.detach()
     else:
         if not inputs:
             return out.detach()
-        out_cp = segment = Tensor(out.data, dtype=out.dtype, device=out.device)
+        out_cp = segment = _CheckpointSegment(out.data, dtype=out.dtype, device=out.device)
         segment._inherit_grad(*inputs)
 
     segment.is_leaf = False
@@ -590,11 +602,7 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
             if not keep_graph:
                 scope.release_graph()
 
-    def _backward(grad_out):
-        for parent, contribution in _replay(grad_out):
-            parent._accumulate_grad(contribution)
-
-    segment._backward = _backward
+    segment._backward = _replay
     segment._tensor_rules = lambda grad, out, needed: _replay(grad, needed, create_graph=True)
     segment._prev = inputs
     return out_cp

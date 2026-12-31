@@ -226,6 +226,7 @@ class Tensor(Stateful):
     # Core initialization
     # ======================================================
     _tensor_rules = None
+    _dependencies = None
     grad_tensor = None
 
     def __init__(self, data, requires_grad=False, dtype=None, device=None):
@@ -951,7 +952,11 @@ class Tensor(Stateful):
         """
         self.grad = grad if self.grad is None else self.grad + grad
 
-    def _parent_grads(self, grad):
+    def _gradient_inputs(self):
+        """Parents for path selection, excluding any shared checkpoint dispatcher."""
+        return self._prev if self._dependencies is None else self._dependencies
+
+    def _parent_grads(self, grad, needed=None):
         """
         Apply the chain rule of the operation that produced this tensor.
 
@@ -962,6 +967,7 @@ class Tensor(Stateful):
 
         Args:
             grad (xp.ndarray): Total gradient of this tensor, dL/d(self).
+            needed (set or None): Paths selected by autograd.grad for nested passes.
 
         Returns:
             list[tuple[Tensor, xp.ndarray]]: Parents and their contributions dL/d(self) * d(self)/d(parent).
@@ -1118,13 +1124,24 @@ class Tensor(Stateful):
             )
         needed = None
         if inputs is not None:
-            # Parents precede children. A requested intermediate is a result
-            # and can also lie on the path to another requested input.
+            # A checkpoint dispatches all its outputs together, but each output
+            # reaches only its own inputs. Trace these paths before running hooks.
+            reachable = {self}
+            for t in reversed(order):
+                if t in reachable and t not in stop_at:
+                    reachable.update(t._gradient_inputs())
             needed = set()
             results = {}
             for t in order:
-                if t in inputs or any(p in needed for p in t._prev):
+                if t not in reachable:
+                    continue
+                if t in inputs:
                     needed.add(t)
+                if t not in stop_at and any(p in needed for p in t._gradient_inputs()):
+                    needed.add(t)
+                    # Route the selected seeds to the shared segment.
+                    if t._dependencies is not None:
+                        needed.update(t._prev)
             if not allow_unused and not inputs <= needed:
                 raise RuntimeError("An input was not used. Pass allow_unused=True to return None.")
             order = [t for t in order if t in needed]
@@ -1164,7 +1181,7 @@ class Tensor(Stateful):
             if inputs is not None:
                 if t in inputs:
                     results[t] = grad
-                    if not any(p in needed for p in t._prev):
+                    if not any(p in needed for p in t._gradient_inputs()):
                         continue
             elif t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one
@@ -1178,7 +1195,7 @@ class Tensor(Stateful):
                     array = grad
                 t.grad = xp.array(array if t.grad is None else t.grad + array)
 
-            parents = t._parent_grad_tensors(grad, needed) if create_graph else t._parent_grads(grad)
+            parents = t._parent_grad_tensors(grad, needed) if create_graph else t._parent_grads(grad, needed)
             for p, contribution in parents:
                 if needed is not None and p not in needed:
                     continue
