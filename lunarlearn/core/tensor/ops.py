@@ -261,9 +261,12 @@ _activation_hooks_suppressed = ContextVar("activation_hooks_suppressed", default
 
 
 @contextmanager
-def _suppress_activation_hooks():
-    """Keep autograd active while a composite operation builds its result."""
-    token = _activation_hooks_suppressed.set(True)
+def _suppress_activation_hooks(suppress=True):
+    """Keep autograd active while a composite operation builds its result.
+
+    False runs the hooks again in this block, for a forward pass repeated during backward.
+    """
+    token = _activation_hooks_suppressed.set(suppress)
     try:
         yield
     finally:

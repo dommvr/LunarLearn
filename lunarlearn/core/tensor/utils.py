@@ -6,7 +6,7 @@ import numpy as np
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.backend import kernels
-from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
+from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs, _gradient_root
 from .parameter import Parameter
 
 
@@ -381,21 +381,18 @@ class _CheckpointOutput(Tensor):
         # This keeps the gradients local to one backward, even with retain_graph.
         return [(self._prev[0], [(self._index, grad)])]
 
+    def _parent_grad_tensors(self, grad, needed):
+        # The engine skips a parent that is not needed, so it can ignore the filter here.
+        return self._parent_grads(grad)
 
-def _checkpoint_gradients(outputs, gradients, boundary):
+
+def _checkpoint_gradients(outputs, gradients, boundary, **options):
     """Seed one reverse pass with dL/dy and each dL/dp, including any loss scaling."""
     # A single root lets autograd add all paths before a shared activation's
     # hook runs. This is the VJP of (y, p1, ..., pn) without packing the arrays.
-    root = Tensor(1.0, device=outputs[0].device, requires_grad=True)
-    root.is_leaf = False
-    root._prev = tuple(dict.fromkeys(outputs[i] for i, _ in gradients))
-
-    def distribute(_):
-        for i, grad in gradients:
-            outputs[i]._accumulate_grad(grad)
-
-    root._backward = distribute
-    return root._backpropagate(root.data, stop_at=boundary)
+    create_graph = options.get("create_graph", False)
+    root = _gradient_root(outputs, gradients, create_graph)
+    return root._backpropagate(root if create_graph else root.data, stop_at=boundary, **options)
 
 
 def _result_has_inputs(result, scope):
@@ -458,6 +455,11 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     one pass. A real number returned by an activity hook is a constant penalty.
     Keep the regularizers and layer modes unchanged until backward.
 
+    A gradient with create_graph=True can be differentiated through the segment, e.g. for
+    a gradient penalty. Its rules read the recomputed intermediates, so these stay in memory
+    until the backward pass of that gradient or until it is dropped. Such a pass therefore
+    saves no memory over an ordinary call and still pays for the second forward.
+
     Args:
         fn (callable): Function/layer to run with checkpointing.
         *args: Positional Tensor/non-Tensor arguments.
@@ -505,8 +507,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     if not backend.is_grad_enabled():
         return fn(*args, **kwargs)
 
-    # Import here because amp imports Tensor
+    # Import here because amp imports Tensor and ops imports this module
     from lunarlearn.amp import amp
+    from .ops import _suppress_activation_hooks
 
     autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
     settings = _backend_settings()
@@ -544,11 +547,15 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     segment.grad_fn = "checkpoint"
     output_shape = out_cp.shape
 
-    def _backward(grad_out):
+    def _replay(grad_out, needed=None, create_graph=False):
         scope = _CheckpointScope(recomputing=True)
+        keep_graph = False
         try:
             with backend.enabled_grad():
-                with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
+                # A differentiable pass suppresses hooks and AMP casts in its rules,
+                # but the repeated forward needs both, like the original one.
+                with (_replay_backend(settings), _replay_rng(recorded_rng),
+                      _replay_autocast(*autocast_settings), _suppress_activation_hooks(False)):
                     re_out, re_inputs, replay, _ = _checkpoint_forward(scope, fn, args, kwargs, penalty_layers)
                 if not isinstance(re_out, Tensor):
                     raise TypeError("Recomputed output must be a Tensor.")
@@ -561,22 +568,34 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                 boundary = {t for t in inputs if t.requires_grad}
                 if set(re_inputs) != boundary:
                     raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+                options = {"create_graph": create_graph}
+                if needed is not None:
+                    # Follow only the paths to the requested inputs. An operation without
+                    # a differentiable rule outside these paths is then no error.
+                    options.update(inputs=boundary & needed, allow_unused=True)
                 if penalty_layers:
                     outputs = [re_out, *(value for _, value in replay)]
-                    contributions = _checkpoint_gradients(outputs, grad_out, boundary)
+                    contributions = _checkpoint_gradients(outputs, grad_out, boundary, **options)
                 elif re_out.requires_grad:
-                    contributions = re_out._backpropagate(grad_out, stop_at=boundary)
+                    contributions = re_out._backpropagate(grad_out, stop_at=boundary, **options)
                 else:
-                    return
-                for parent, contribution in contributions.items():
-                    parent._accumulate_grad(contribution)
+                    contributions = {}
+                keep_graph = create_graph
+                return contributions.items()
         finally:
             # Another pass recomputes the segment, so this graph is never reused, also if fn
             # raised halfway. The outer backward() releases only its own graph, which ends
-            # at the boundary.
-            scope.release_graph()
+            # at the boundary. A differentiable gradient is computed from these intermediates,
+            # so their graph lives until the backward pass of that gradient.
+            if not keep_graph:
+                scope.release_graph()
+
+    def _backward(grad_out):
+        for parent, contribution in _replay(grad_out):
+            parent._accumulate_grad(contribution)
 
     segment._backward = _backward
+    segment._tensor_rules = lambda grad, out, needed: _replay(grad, needed, create_graph=True)
     segment._prev = inputs
     return out_cp
 

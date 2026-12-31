@@ -176,8 +176,10 @@ def _gradient_root(outputs, gradients, create_graph=False):
 
     root._backward = distribute
     if create_graph:
-        root._tensor_rules = lambda g, y, needed: [(outputs[i], seed) for i, seed in gradients
-                                                  if outputs[i] in needed]
+        root._tensor_rules = lambda g, y, needed: [
+            (outputs[i], seed) for i, seed in gradients
+            if needed is None or outputs[i] in needed
+        ]
     return root
 
 
@@ -1096,7 +1098,11 @@ class Tensor(Stateful):
         self._graph_released = True
 
     def _backpropagate(self, grad, stop_at=(), inputs=None, allow_unused=False, create_graph=False):
-        """Propagate gradients and return contributions at the given graph boundary."""
+        """Propagate gradients and return contributions at the given graph boundary.
+
+        Without stop_at but with inputs, return the total gradients of the inputs instead.
+        With both, inputs only select the paths and stop_at names the boundary.
+        """
         order = self._topological_order(grad_only=True, stop_at=stop_at)
         # A released node can hide a path to an input, even with allow_unused.
         if any(t._graph_released for t in order):
@@ -1172,7 +1178,7 @@ class Tensor(Stateful):
                     continue
                 pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution
 
-        return pass_grads if inputs is None else results
+        return pass_grads if inputs is None or stop_at else results
 
 
 # ======================================================
