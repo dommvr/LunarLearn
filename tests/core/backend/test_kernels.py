@@ -8,7 +8,7 @@ import torch
 
 from lunarlearn.amp import amp
 from lunarlearn.core.backend import backend, kernels
-from lunarlearn.nn.activations.activations import gelu
+from lunarlearn.nn.activations.activations import gelu, swish
 from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, GroupNorm, InstanceNorm, LayerNorm
 from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
@@ -31,6 +31,7 @@ _FUSIONS = [
     ("rotary", partial(_rotate_pairs, start_pos=7), _torch_rotary, 1),
     ("gelu", gelu, partial(torch.nn.functional.gelu, approximate="tanh"), 1),
     ("gelu", partial(gelu, approximate=False), torch.nn.functional.gelu, 1),
+    ("swish", swish, torch.nn.functional.silu, 1),
 ]
 
 

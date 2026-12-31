@@ -179,6 +179,23 @@ def swish(x: Tensor, **kwargs) -> Tensor:
         - Sets `Tensor.grad_fn = 'swish'`.
         - Runs input activation hooks on the final result.
     """
+    if isinstance(x, Tensor) and kernels.usable(x.data, allow_half=True):
+        return ops.dispatch_amp("swish", _swish_impl, x, source=x)
+    return _swish_composite(x, **kwargs)
+
+
+def _swish_impl(x, *, source):
+    out = Tensor._from_result(kernels.swish(x.data))
+    out.is_leaf = False
+    out.grad_fn = "swish"
+
+    def _backward(grad):
+        source._accumulate_grad(kernels.swish(source.data, grad))
+
+    return ops._record_fusion(out, _backward, _swish_composite, source)
+
+
+def _swish_composite(x, **kwargs):
     with _suppress_activation_hooks():
         out = x * ops.sigmoid(x)
     out.grad_fn = "swish"

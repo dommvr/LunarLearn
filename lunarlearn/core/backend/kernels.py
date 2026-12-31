@@ -296,3 +296,39 @@ def gelu(x, approximate, grad=None):
     """
     apply = _gelu_kernel(x.dtype, approximate, grad is not None)
     return apply(x) if grad is None else apply(x, grad)
+
+
+# exp(-abs(x)) never overflows. Its ratio to (1 + z)**2 retains the
+# sigmoid derivative even when the positive tail rounds to one.
+@cache
+def _swish_kernel(dtype, backward):
+    import cupy
+
+    compute = np.float64 if dtype == np.float64 else np.float32
+    zero, one = compute(0), compute(1)
+
+    @cupy.fuse(kernel_name="lunarlearn_swish")
+    def apply(values, *args):
+        x = values.astype(compute)
+        z = cupy.exp(-cupy.abs(x))
+        d = one + z
+        s = cupy.where(x >= zero, one, z) / d
+        if backward:
+            return (args[0] * (s + x * z / (d * d))).astype(dtype)
+        return (x * s).astype(dtype)
+
+    return apply
+
+
+def swish(x, grad=None):
+    """Compute x * sigmoid(x) or its vector-Jacobian product.
+
+    Args:
+        x (cupy.ndarray): Floating input of any shape.
+        grad (cupy.ndarray, optional): Upstream gradient shaped like x.
+
+    Returns:
+        cupy.ndarray: Values or gradients in the shape and dtype of x.
+    """
+    apply = _swish_kernel(x.dtype, grad is not None)
+    return apply(x) if grad is None else apply(x, grad)

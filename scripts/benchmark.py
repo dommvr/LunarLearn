@@ -68,7 +68,7 @@ from lunarlearn.amp import amp  # noqa: E402
 from lunarlearn.core import Parameter, Tensor, ops, synchronize  # noqa: E402
 from lunarlearn.core.backend import backend  # noqa: E402
 from lunarlearn.nn import Module, Sequential  # noqa: E402
-from lunarlearn.nn.activations.activations import gelu  # noqa: E402
+from lunarlearn.nn.activations.activations import gelu, swish  # noqa: E402
 from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs  # noqa: E402
 from lunarlearn.nn.layers import (  # noqa: E402
     BaseLayer,
@@ -454,6 +454,11 @@ def _rotary_case(shape):
     return (x,), lambda: _rotate_pairs(x, 0)
 
 
+def _swish_case(shape):
+    x = _randn(shape)
+    return (x,), lambda: swish(x)
+
+
 def _embedding_case(batch, context, vocab, dim, tokens):
     rng = np.random.default_rng(SEED)
     ids = Tensor(backend.xp.asarray(_token_ids(rng, vocab, (batch, context), tokens)), dtype=backend.xp.int64)
@@ -490,6 +495,10 @@ OPS = {
     "rotary": {
         "full": [("m3 64x4x128x32", lambda: _rotary_case((64, 4, 128, 32)))],
         "quick": [("1x2x4x8", lambda: _rotary_case((1, 2, 4, 8)))],
+    },
+    "swish": {
+        "full": [("ffn 64x128x512", lambda: _swish_case((64, 128, 512)))],
+        "quick": [("8x16", lambda: _swish_case((8, 16)))],
     },
     "gelu": {
         "full": [("m3_ffn 64x128x512", lambda: _gelu_case((64, 128, 512))),
@@ -607,7 +616,7 @@ def run_ops(device, amp_modes, repeats, warmup, quick, only=None):
     size_key = "quick" if quick else "full"
     for name, spec in OPS.items():
         # Keep the default quick smoke suite small. Extra fusions are selectable with --ops.
-        if quick and not only and name == "rotary":
+        if quick and not only and name in ("rotary", "swish"):
             continue
         if only and name not in only:
             continue
