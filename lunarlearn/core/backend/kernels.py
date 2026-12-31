@@ -211,5 +211,5 @@ def _col2im_kernel():
             }
         }
         total = acc;
-        """, "lunar_col2im",
+        """, "lunarlearn_col2im",
     )

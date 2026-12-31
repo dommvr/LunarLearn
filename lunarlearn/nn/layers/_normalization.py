@@ -1,7 +1,7 @@
 """Normalizations shared by the layers, each as one operation of the graph."""
 
 from lunarlearn.core import Tensor, ops
-from lunarlearn.core.backend import kernels
+from lunarlearn.core.backend import backend, kernels
 from lunarlearn.core.tensor.utils import ensure_tensor, promote_dtype, unbroadcast
 
 
@@ -84,6 +84,7 @@ def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="no
         from_input and values.size and values.ndim
         and axis in (-1, values.ndim - 1)
         and values.shape[-1] > 1
+        and not backend.is_array(epsilon)
         and kernels.usable(Z.data, W.data, b.data, mean)
     )
     if fused:
@@ -119,9 +120,10 @@ def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="no
             b._accumulate_grad(unbroadcast(grad_out, b.shape))
 
     fixed = None if from_input else (x_hat, inv_std)
-    eps = ops._own_coefficient(epsilon)
+    # Snapshot a device scalar without reading it back during ordinary training.
+    eps = epsilon.copy() if backend.is_array(epsilon) else epsilon
     ops._record_backward(out, _backward, Z, W, b, rules=(
-        lambda z, w, bias: _normalization_rules(z, w, bias, axis, eps, dtype, fixed)
+        lambda z, w, bias: _normalization_rules(z, w, bias, axis, ops._own_coefficient(eps), dtype, fixed)
     ))
     return ops._apply_activation_hooks(out, Z, W, b), mean, var
 

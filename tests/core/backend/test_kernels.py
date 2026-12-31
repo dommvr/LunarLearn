@@ -557,6 +557,46 @@ def test_normalization_mixed_dtypes_use_reference_path(lunar, gpu):
     assert_close_torch(x.grad, ref.grad)
 
 
+@pytest.mark.parametrize("kind", ["float32", "float64", "scalar"])
+def test_layernorm_epsilon_dispatch(lunar, gpu, monkeypatch, kind):
+    import cupyx
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    values, upstream = np.random.default_rng(42).normal(size=(2, 3, 5)).astype("float32")
+    eps = 0.125
+    ref = to_torch(values, requires_grad=True)
+    weight, bias = torch.ones(5, requires_grad=True), torch.zeros(5, requires_grad=True)
+    expected = torch.nn.functional.layer_norm(ref, (5,), weight, bias, eps)
+    expected.backward(to_torch(upstream))
+    names = ["_variance_kernel", "_normalize_kernel", "_projection_kernel", "_normalize_grad_kernel"]
+    calls = []
+
+    def observe(name, factory):
+        assert enabled and kind == "scalar"
+        calls.append(name)
+        return factory()
+
+    for name in names:
+        monkeypatch.setattr(kernels, name, partial(observe, name, getattr(kernels, name)))
+    for enabled in (False, True):
+        layer = LayerNorm()
+        layer.epsilon = np.float64(eps) if kind == "scalar" else gpu.asarray(eps, dtype=kind)
+        x = lunar.Tensor(values, requires_grad=True)
+        layer.initialize(x.shape)
+        with lunar.custom_kernels(enabled), cupyx.allow_synchronize(False):
+            y = layer(x)
+        y.backward(gpu.asarray(upstream))
+        actual = (y.data, x.grad, layer.W.grad, layer.b.grad)
+        if not enabled:
+            baseline = actual
+        for result, original, target in zip(actual, baseline, (expected, ref.grad, weight.grad, bias.grad),
+                                            strict=True):
+            assert_close_torch(result, target)
+            assert_close_torch(result, original)
+    assert calls == (names if kind == "scalar" else [])
+
+
 def test_normalization_returns_population_statistics(lunar, gpu):
     lunar.use_gpu(warmup=False)
     values = np.random.default_rng(42).normal(size=(3, 5)) + 2
