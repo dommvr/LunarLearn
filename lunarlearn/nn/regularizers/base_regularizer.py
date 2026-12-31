@@ -15,6 +15,17 @@ _BIAS_NAMES = {
 }
 
 
+def _trainable_params(model, with_layer):
+    """Select the coordinates of the loss gradient, including trainable biases."""
+    params = []
+    for entry in model.parameters(with_layer=with_layer):
+        layer = entry.get("layer") if isinstance(entry, dict) else None
+        p = entry["param"] if isinstance(entry, dict) else entry
+        if p.requires_grad and not getattr(p, "frozen", False) and not getattr(layer, "frozen", False):
+            params.append(p)
+    return params
+
+
 def _unit_axes(param):
     """Return axes identifying output units and axes within each unit."""
     ndim = len(param.shape)

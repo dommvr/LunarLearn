@@ -4,7 +4,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor, autograd, ops
 from lunarlearn.nn.layers.base_layer import _activity_penalties_paused
-from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer, _trainable_params
 
 
 class HessianTrace(BaseRegularizer):
@@ -69,16 +69,6 @@ class HessianTrace(BaseRegularizer):
             "HessianTrace needs a batch. Use Trainer.regularization() or reg(model, loss_fn, X, y)."
         )
 
-    def _trainable_params(self, model):
-        """Return the parameters θ that the optimizer updates."""
-        params = []
-        for p in model.parameters(with_layer=self.with_layer):
-            layer = p.get("layer") if isinstance(p, dict) else None
-            p = p["param"] if isinstance(p, dict) else p
-            if p.requires_grad and not getattr(p, "frozen", False) and not getattr(layer, "frozen", False):
-                params.append(p)
-        return params
-
     def _sample_probe_like_params(self, params):
         """Draw one array of independent ±1 entries (Rademacher) per parameter."""
         vs = []
@@ -128,7 +118,7 @@ class HessianTrace(BaseRegularizer):
         """
         with amp._suspend_casting():
             loss = loss_fn(preds, y)
-            params = self._trainable_params(model)  # after the forward pass created lazy weights
+            params = _trainable_params(model, self.with_layer)
             acc = Tensor(0.0, dtype=loss.dtype, device=loss.device)
             if not params:
                 return acc

@@ -773,7 +773,6 @@ def _sharpness(loss, weights):
 
 @pytest.mark.parametrize("detach", [False, True])
 @pytest.mark.parametrize("with_layer", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-1032")
 def test_sharpness_batch_gradient(device, detach, with_layer):
     net = _BatchNet()
     x, y = net.data()
@@ -797,7 +796,6 @@ def test_sharpness_batch_gradient(device, detach, with_layer):
 
 
 @pytest.mark.parametrize("owner", ["parameter", "layer", "untracked"])
-@pytest.mark.xfail(strict=True, reason="K-1032")
 def test_sharpness_excludes_frozen_master(lunar, owner):
     # Direct use of the master keeps the path even when to_compute would detach.
     layer = Dense(2)
@@ -866,7 +864,6 @@ def _check_sharpness_training(detach, accumulation, **tol):
 
 @pytest.mark.parametrize("detach", [False, True])
 @pytest.mark.parametrize("accumulation", [1, 2])
-@pytest.mark.xfail(strict=True, reason="K-1032")
 def test_sharpness_trainer(lunar, detach, accumulation):
     _check_sharpness_training(detach, accumulation, rtol=1e-10, atol=1e-12)
 
@@ -874,7 +871,6 @@ def test_sharpness_trainer(lunar, detach, accumulation):
 @pytest.mark.gpu
 @pytest.mark.parametrize("detach", [False, True])
 @pytest.mark.parametrize("scale", [16, 2 ** 15])
-@pytest.mark.xfail(strict=True, reason="K-1032")
 def test_sharpness_trainer_amp(lunar, gpu, detach, scale):
     lunar.use_gpu(warmup=False)
     lunar.set_dtype("float32")
@@ -884,7 +880,6 @@ def test_sharpness_trainer_amp(lunar, gpu, detach, scale):
     assert amp.STATE.scaler.scale == scale
 
 
-@pytest.mark.xfail(strict=True, reason="K-1032")
 def test_sharpness_needs_batch_as_layer_regularizer(lunar):
     net = _BatchNet()
     net.hidden.regularizer = reg.SharpnessAware(detach=False)
