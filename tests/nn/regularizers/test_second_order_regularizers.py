@@ -170,7 +170,6 @@ def _check(penalty, expected, params, refs, **tol):
 # 1. Jacobian
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.parametrize("kind", ["mlp", "conv"])
 def test_jacobian_matches_torch(device, kind):
     net = _Net(kind)
@@ -181,7 +180,6 @@ def test_jacobian_matches_torch(device, kind):
     _check(reg.Jacobian(lam=0.3)(net), expected, net.weights, weights)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1030")
 def test_jacobian_of_output_with_spatial_axes(device):
     # The output (N, 2, 2, 2) has eight elements per sample.
     net = _Net("conv")
@@ -193,7 +191,6 @@ def test_jacobian_of_output_with_spatial_axes(device):
     _check(reg.Jacobian(lam=0.3)(net), expected, net.weights[:2], weights)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1030")
 def test_jacobian_samples_output_elements(device):
     net = _Net()
     x, _ = net.data()
@@ -210,7 +207,6 @@ def test_jacobian_samples_output_elements(device):
     _check(penalty, expected, net.weights, weights)
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 def test_jacobian_uses_all_outputs_if_samples_suffice(lunar):
     net = _Net()
     net(_input(net.data()[0]))
@@ -219,14 +215,12 @@ def test_jacobian_uses_all_outputs_if_samples_suffice(lunar):
     assert_close_torch(reg.Jacobian(lam=0.3, num_samples=7)(net), exact)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1030")
 @pytest.mark.parametrize("num_samples", [0, -1, 1.5])
 def test_jacobian_rejects_invalid_num_samples(num_samples):
     with pytest.raises(ValueError, match="num_samples"):
         reg.Jacobian(num_samples=num_samples)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1029")
 @pytest.mark.parametrize("case", ["missing", "untracked", "no_grad"])
 def test_jacobian_without_usable_pair_is_an_error(lunar, case):
     # A zero penalty would hide that the model is trained without it.
@@ -253,7 +247,6 @@ def _hessian_case(kind="mlp"):
     return net, _input(x, tracked=False), _labels(y), weights, lambda *w: F.cross_entropy(net.twin(w, tx), ty)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1028")
 @pytest.mark.parametrize("kind,probes", [("mlp", 1), ("mlp", 3), ("conv", 2)])
 def test_hessian_trace_matches_hvp(device, kind, probes):
     net, x, y, weights, loss = _hessian_case(kind)
@@ -264,7 +257,6 @@ def test_hessian_trace_matches_hvp(device, kind, probes):
     _check(penalty, 0.3 * _hutchinson(loss, weights, draws), net.weights, weights)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1028")
 def test_hessian_trace_estimates_exact_trace(lunar):
     net, x, y, weights, loss = _hessian_case()
     blocks = functional.hessian(loss, weights)
@@ -295,7 +287,6 @@ class _Weights(Module):
         return self.a.to_compute(), self.b.to_compute()
 
 
-@pytest.mark.xfail(strict=True, reason="K-1028")
 def test_hessian_trace_of_diagonal_hessian_is_exact(device):
     # L = sum a**4 + sum b**2: H is diagonal, so v·Hv = tr H = 12 * sum a**2 + 2 * 2.
     model = _Weights()
@@ -305,14 +296,12 @@ def test_hessian_trace_of_diagonal_hessian_is_exact(device):
     assert_close_torch(grad_a, np.array([12.0, -24.0], dtype=backend.DTYPE))
 
 
-@pytest.mark.xfail(strict=True, reason="K-1028")
 def test_hessian_trace_of_linear_loss_is_zero(lunar):
     model = _Weights()
     penalty = reg.HessianTrace(lam=0.5)(model, lambda out, y: ops.sum(out[0]) + ops.sum(3 * out[1]), 0, 0)
     assert penalty.item() == 0
 
 
-@pytest.mark.xfail(strict=True, reason="K-1031")
 @pytest.mark.parametrize("with_layer", [True, False])
 def test_hessian_trace_leaves_model_unchanged(lunar, with_layer):
     net, x, y, _, _ = _hessian_case()
@@ -326,7 +315,6 @@ def test_hessian_trace_leaves_model_unchanged(lunar, with_layer):
     assert len(net.pop_activity_penalties()) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="K-1031")
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 def test_hessian_trace_skips_frozen_weights(lunar, owner):
     net, x, y, weights, _ = _hessian_case()
@@ -354,14 +342,12 @@ def test_hessian_trace_requires_batch(lunar):
         reg.HessianTrace()(net)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1031")
 @pytest.mark.parametrize("probes", [0, -1, 1.5])
 def test_hessian_trace_rejects_invalid_probes(probes):
     with pytest.raises(ValueError, match="probes"):
         reg.HessianTrace(probes=probes)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1031")
 def test_hessian_trace_state():
     state = reg.HessianTrace(lam=0.3, probes=4).state_dict()
     restored = reg.HessianTrace()
@@ -373,7 +359,6 @@ def test_hessian_trace_state():
 # 3. Roles: neither penalty is a sum over single weights
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-1029")
 @pytest.mark.parametrize("role", ["loss", "composite", "layer"])
 @pytest.mark.parametrize("cls", [reg.Jacobian, reg.HessianTrace])
 def test_model_penalties_are_not_weight_penalties(lunar, cls, role):
@@ -393,7 +378,6 @@ def test_model_penalties_are_not_weight_penalties(lunar, cls, role):
 # 4. Contractive
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "raw"])
 @pytest.mark.parametrize("kind", ["mlp", "conv"])
 def test_contractive_matches_torch(device, kind, tracked):
@@ -409,7 +393,6 @@ def test_contractive_matches_torch(device, kind, tracked):
     assert x_ll.requires_grad is tracked and x_ll.grad is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 def test_contractive_reaches_earlier_layers(device):
     # J of the second layer depends on its input h, hence on the weights that made h.
     first, second = Dense(4, activation="tanh"), Dense(3, activation="sigmoid")
@@ -427,7 +410,6 @@ def test_contractive_reaches_earlier_layers(device):
     _check(penalty, expected, params, refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 def test_contractive_sigmoid_formula(lunar):
     # Rifai et al. (2011), eq. for a sigmoid encoder: sum_j (h_j (1 - h_j))² * sum_i W_ji².
     layer = Dense(3, activation="sigmoid")
@@ -440,7 +422,6 @@ def test_contractive_sigmoid_formula(lunar):
     assert_close_torch(penalty, np.array(0.3 * per_sample.mean()))
 
 
-@pytest.mark.xfail(strict=True, reason="K-644")
 @pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "raw"])
 @pytest.mark.parametrize("how", ["positional", "keyword"])
 def test_contractive_on_layer_with_extra_arguments(device, how, tracked):
@@ -469,7 +450,6 @@ def test_contractive_on_layer_with_extra_arguments(device, how, tracked):
     _check(penalty, 0.3 * _jacobian_norm(last_state, _reference_input(x)), params, refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-644")
 @pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "raw"])
 def test_contractive_rejects_tuple_output(lunar, tracked):
     layer = RNN(2)
@@ -479,7 +459,6 @@ def test_contractive_rejects_tuple_output(lunar, tracked):
     assert layer.pop_activity_penalties() == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 def test_contractive_rejects_integer_input(lunar):
     layer = Embedding(5, 3)
     layer.activity_regularizer = reg.Contractive()
@@ -487,7 +466,6 @@ def test_contractive_rejects_integer_input(lunar):
         layer(_labels([[0, 1], [2, 3]]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 def test_contractive_counts_child_penalties_once(lunar):
     net = _Net()
     block = ModuleList([net.hidden, net.out])
@@ -506,7 +484,6 @@ def test_contractive_counts_child_penalties_once(lunar):
     assert len(block.pop_activity_penalties()) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 def test_contractive_uses_mask_of_tracked_forward(lunar):
     # A tracked input needs no second forward, so the Jacobian has the mask of the output.
     layer = Dropout(0.5)
@@ -529,7 +506,6 @@ def test_contractive_without_training_or_gradients(lunar):
     assert net.pop_activity_penalties() == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.parametrize("name", ["contractive", "jacobian"])
 def test_final_backward_releases_both_graphs(lunar, name):
     net = _Net()
@@ -553,7 +529,6 @@ def test_final_backward_releases_both_graphs(lunar, name):
 # 5. checkpoint: penalties around a segment, flags unchanged (K-1027, D-284)
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.parametrize("name", ["jacobian", "hessian", "contractive", "contractive_raw"])
 def test_penalty_over_checkpoint_matches_plain_block(device, name):
     results = []
@@ -580,7 +555,6 @@ def test_penalty_over_checkpoint_matches_plain_block(device, name):
             assert_close_torch(g, ref)
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "raw"])
 def test_contractive_inside_checkpoint_is_an_error(lunar, tracked):
     # A segment cannot hold a gradient with a graph (K-1026). The penalty belongs on the block.
@@ -654,14 +628,12 @@ def _train_both(name, kind, lam, **tol):
     assert net.pop_activity_penalties() == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.parametrize("kind", ["mlp", "conv"])
 @pytest.mark.parametrize("name", _PENALTIES)
 def test_trainer_matches_torch(lunar, name, kind):
     _train_both(name, kind, 0.3, rtol=1e-10, atol=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.gpu
 @pytest.mark.parametrize("scale", [16, 2 ** 15])
 @pytest.mark.parametrize("name", _PENALTIES)
@@ -675,7 +647,6 @@ def test_trainer_with_amp_matches_torch(lunar, gpu, name, scale):
     assert amp.STATE.scaler.scale == scale
 
 
-@pytest.mark.xfail(strict=True, reason="K-014")
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", ["contractive", "contractive_raw", "jacobian"])
 def test_large_half_precision_jacobian(lunar, gpu, name):
