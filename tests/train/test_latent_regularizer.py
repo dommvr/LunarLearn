@@ -266,7 +266,6 @@ def _check_same_weights(actual, expected):
 
 @pytest.mark.parametrize("used", [False, True], ids=["new", "used"])
 @pytest.mark.parametrize("old", [False, True], ids=["current", "older"])
-@pytest.mark.xfail(strict=True, reason="K-1039")
 def test_resume_without_declared_statistics(lunar, tmp_path, old, used):
     original = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())
     original.train(_uneven_batches())
@@ -287,7 +286,6 @@ def test_resume_without_declared_statistics(lunar, tmp_path, old, used):
     _check_same_weights(resumed.model, original.model)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1039")
 def test_early_stopping_restores_model_with_statistics(lunar):
     # Validation improves only in the first epoch, so later weights must be discarded.
     class Rising(EarlyStopping):
@@ -314,7 +312,6 @@ def test_early_stopping_restores_model_with_statistics(lunar):
     _check_same_weights(fresh, reference.model)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1039")
 def test_model_ema_with_statistics(lunar, tmp_path):
     ema = ModelEMA(0.5)
     trainer = _trainer(InformationBottleneck(_LAM), _UndeclaredEncoder())

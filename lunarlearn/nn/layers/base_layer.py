@@ -8,7 +8,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core.tensor.parameter import Parameter
 from lunarlearn.core.tensor.tensor import Tensor, _checkpoint_scope
-from lunarlearn.nn.module import Module, _contains_model_members, _snapshot, _StateLoad
+from lunarlearn.nn.module import Module, _contains_model_members, _is_forward_value, _snapshot, _StateLoad
 
 
 def _has_state(value):
@@ -169,7 +169,7 @@ class BaseLayer(Module):
     def _named_state_items(self):
         for name, value in vars(self).items():
             # Pending penalties are graph nodes of one forward pass, not state.
-            if name != "_activity_penalties" and _has_state(value):
+            if name != "_activity_penalties" and _has_state(value) and not _is_forward_value(name, value):
                 yield name, value
 
         for name in self._state_fields:

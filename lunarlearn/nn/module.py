@@ -9,6 +9,31 @@ from lunarlearn.core.tensor.parameter import Parameter, _restore_setting
 from lunarlearn.core.tensor.tensor import Tensor, _check_state_shape
 
 
+# Attributes read by InformationBottleneck and Jacobian. A model assigns them in forward.
+_FORWARD_NAMES = ("mu", "logvar", "last_input", "last_output")
+
+
+def _is_forward_value(name, value):
+    """Tell whether a module attribute only keeps a tensor of the last forward pass (D-290).
+
+    Its shape follows the batch, so it is not state. grad_fn names the operation
+    that created a tensor and stays after backward and under no_grad, unlike
+    requires_grad. The model input is not the result of an operation, so any
+    plain Tensor called last_input counts.
+    """
+    if name not in _FORWARD_NAMES:
+        return False
+    if value is None:
+        return True
+    return (isinstance(value, Tensor) and not isinstance(value, Parameter)
+            and (name == "last_input" or value.grad_fn is not None))
+
+
+def _is_tensor_state(state):
+    """Recognize the saved entry of a plain Tensor. Weights have master_data instead."""
+    return isinstance(state, dict) and "data" in state and state.keys() <= {"data", "grad", "requires_grad"}
+
+
 def _snapshot(value, active=None):
     """Copy state, following each shared module once per non-cyclic path."""
     if active is None:
@@ -170,7 +195,14 @@ class _StateLoad:
             raise ValueError(f"Cannot load '{path or expected}': expected {expected}, got {state['_type']}")
         self.active.add(id(module))
         metadata = module._state_metadata()
-        fields = {k: v for k, v in state.items() if k != "_type" and k not in metadata}
+        attributes = vars(module)
+        # Files saved before D-290 contain mu, logvar, last_input and last_output of
+        # the last batch. Skip them unless this model keeps real state there.
+        fields = {
+            k: v for k, v in state.items()
+            if k != "_type" and k not in metadata
+            and not (_is_forward_value(k, attributes.get(k)) and (v is None or _is_tensor_state(v)))
+        }
         module._plan_load(self, fields, f"{path}." if path else "")
         self.active.remove(id(module))
 
@@ -335,13 +367,28 @@ class Module(Stateful):
         return {}
 
     def _named_state_items(self):
-        return vars(self).items()
+        for name, value in vars(self).items():
+            if not _is_forward_value(name, value):
+                yield name, value
 
     def _plan_load(self, plan, state, prefix):
-        plan.fields(self, dict(self._named_state_items()), state, prefix)
+        current = dict(self._named_state_items())
+        # A None placeholder still accepts a saved array, e.g. a buffer created in forward.
+        current.update((name, None) for name in _FORWARD_NAMES
+                       if name in state and name in vars(self) and vars(self)[name] is None)
+        plan.fields(self, current, state, prefix)
 
     def state_dict(self):
-        """Snapshot each path to a shared module, omitting links to its ancestors."""
+        """Snapshot each path to a shared module, omitting links to its ancestors.
+
+        The names mu, logvar, last_input and last_output are reserved for the
+        statistics read by InformationBottleneck and Jacobian. Values assigned to
+        them in forward depend on the batch and are omitted: None and results of
+        operations, for last_input any plain Tensor. A Parameter, an array or a
+        constant made with Tensor(...) under these names is saved, but a constant
+        from an operation such as ops.zeros(...) is omitted too. Tensors under
+        any other name are buffers and are always saved.
+        """
         return _snapshot(self)
 
     def load_state_dict(self, state, strict=True):
@@ -350,6 +397,11 @@ class Module(Stateful):
         Weights and buffers keep the dtype and device of this model. Saved
         arrays are cast and copied, so a float64 snapshot loads into a float32
         model and the model never shares memory with the snapshot.
+
+        Older snapshots can contain mu, logvar, last_input and last_output of
+        the last batch. These entries are ignored in both modes if the model has
+        no such attribute or keeps a value of its own forward pass there (see
+        state_dict). The attribute of the model stays unchanged.
 
         Args:
             state (dict): A snapshot from state_dict(). Absent optional settings

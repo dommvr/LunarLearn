@@ -36,6 +36,9 @@ class InformationBottleneck(BaseRegularizer):
         mu: mean of latent distribution
         logvar: log-variance of latent distribution
 
+    Assign both in forward. They need no declaration in __init__, because
+    model.state_dict() omits the statistics of the last batch.
+
     Loss = λ * KL(q(z|x) || N(0, I))
          = -0.5 * λ * Σ(1 + logvar - μ² - exp(logvar))
     """

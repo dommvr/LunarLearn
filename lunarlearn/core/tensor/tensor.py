@@ -696,8 +696,13 @@ class Tensor(Stateful):
             out._backward = _backward
             out._prev = (self,)
             out._tensor_rules = (out._prev, (lambda g, y: g.to(self.device),))
-        elif differentiable:
-            _record_checkpoint_inputs(out, self)
+        else:
+            # A copy of an operation's result is one too, also under no_grad.
+            # A copy of a leaf stays a leaf.
+            if self.grad_fn is not None:
+                out.grad_fn = name
+            if differentiable:
+                _record_checkpoint_inputs(out, self)
         return out
 
     def register_activation_hook(self, hook_fn):

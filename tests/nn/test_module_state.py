@@ -1318,7 +1318,6 @@ def _check_statistics_load(model, encoder, state, source, strict=True):
 @pytest.mark.parametrize("block", [False, True], ids=["plain", "checkpoint"])
 @pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])
 @pytest.mark.parametrize("base", [Module, BaseLayer])
-@pytest.mark.xfail(strict=True, reason="K-1039")
 def test_forward_statistics_are_not_state(lunar, base, declared, block, mode, target):
     model, source = _statistics_model(base, declared, block)
     _run_statistics(model, 3, mode)
@@ -1329,8 +1328,7 @@ def test_forward_statistics_are_not_state(lunar, base, declared, block, mode, ta
     _check_statistics_load(*_statistics_target(target, base, declared, block), state, source)
 
 
-@pytest.mark.parametrize("base", [
-    pytest.param(Module, marks=pytest.mark.xfail(strict=True, reason="K-1039")), BaseLayer])
+@pytest.mark.parametrize("base", [Module, BaseLayer])
 def test_declared_statistics_before_forward(lunar, base):
     source, _ = _statistics_model(base, declared=True)
     assert not source.state_dict().keys() & set(_STATISTICS)
@@ -1340,7 +1338,6 @@ def test_declared_statistics_before_forward(lunar, base):
 @pytest.mark.parametrize("finish", [Tensor.clone, lambda t: t.astype("float32")], ids=["clone", "astype"])
 @pytest.mark.parametrize("mode", ["forward", "no_grad"])
 @pytest.mark.parametrize("base", [Module, BaseLayer])
-@pytest.mark.xfail(strict=True, reason="K-1039")
 def test_copied_forward_statistics_are_not_state(lunar, base, mode, finish):
     model, source = _statistics_model(base, finish=finish)
     _run_statistics(model, 3, mode)
@@ -1355,9 +1352,7 @@ def test_copied_forward_statistics_are_not_state(lunar, base, mode, finish):
 @pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])
 @pytest.mark.parametrize("strict", [True, False])
 @pytest.mark.parametrize("base", [Module, BaseLayer])
-def test_statistics_of_older_files_are_skipped(lunar, request, tmp_path, base, strict, declared, target, via_file, entries):
-    if not (base is Module and declared and target == "new" and entries == "none"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="K-1039"))
+def test_statistics_of_older_files_are_skipped(lunar, tmp_path, base, strict, declared, target, via_file, entries):
     source, _ = _statistics_model(base)
     _run_statistics(source, 3)
     state = source.state_dict()
@@ -1452,7 +1447,6 @@ class _LazyEncoder(BaseLayer):
 
 
 @pytest.mark.parametrize("old", [False, True], ids=["current", "older"])
-@pytest.mark.xfail(strict=True, reason="K-1039")
 def test_deferred_load_without_statistics(lunar, old):
     source, target = _LazyEncoder(), _LazyEncoder()
     source(Tensor(np.ones((3, 4))))

@@ -81,8 +81,9 @@ class Jacobian(BaseRegularizer):
           samples, so the penalty is wrong: d(sum_n y_nk)/dx_n also contains the
           other outputs, and right after BatchNorm this sum is constant, which
           gives a penalty of zero. Use LayerNorm or GroupNorm instead.
-        - If storing the pair manually, delete both attributes before saving
-          the model to keep them out of ``model.state_dict()``.
+        - If you store the pair for a direct call, assign both attributes in
+          forward. They need no declaration in ``__init__`` and no cleanup,
+          because ``model.state_dict()`` omits them.
 
     Example:
         >>> trainer.regularization(Jacobian(lam=1e-3))
