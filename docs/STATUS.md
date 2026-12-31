@@ -14,9 +14,123 @@ Ostatnia aktualizacja: 2026-12-31 — przegląd F8.10-C sesji 2 zakończony. Now
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.10 E, sesja 3** (Codex · xhigh, bez poda), kroki 8a i 9–12. Przegląd sesji 2 zrobiony. Krok 8a naprawia K-1017 i K-1018 (D-276). Z podem F8.7 E, sesja 4 (Codex · xhigh), kroki 9a i 10–13, w tym Z-313 (K-1013, D-272). Nie prowadzić obu planów równolegle. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7-C po sesji 4** (Claude Code, bez poda), kroki 9a i 10–13, wraz z D-278. Potem F8.7 E, sesja 5 (kroki 14–15, pod), sesja 6 pozostaje w planie. Bez poda czeka F8.10 E, sesja 3 (kroki 8a i 9–12, K-1017 i K-1018, D-276). Nie prowadzić obu planów równolegle. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatni komplet** F8.10-C, sesja 2, `check.py full` na `fd96f7b + uncommitted changes` (tylko nowe testy), i5-4460 i GTX 1060. CPU 22 401, wolne CPU 157, GPU 13 722 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 509 s. Dodatkowo wolne GPU 1 passed (różnice skończone). |
+| Testy | **F8.7 E, sesja 4** (D-259), `6f21a30 + uncommitted changes`. CPU 22 402, wolne CPU 157, pełny GPU 13 797 passed (RTX 4090, RunPod), 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. **Ostatni komplet** F8.10-C, sesja 2, `check.py full` na `fd96f7b + uncommitted changes` (tylko nowe testy), i5-4460 i GTX 1060. CPU 22 401, wolne CPU 157, GPU 13 722 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 509 s. Dodatkowo wolne GPU 1 passed (różnice skończone). |
+
+### F8.7 E, sesja 4 — fuzje GPU (2026-12-31)
+
+Plan w realizacji. Właściciel potwierdził sesję 4 oraz D-278 po dwóch sesjach F8.10. Bez zmian publicznego API. W przypadku `create_graph=True` wspólny pomocnik odtwarza wersję podstawową na tensorach i zatrzymuje propagację przed hookami rodziców. Dla GELU w float16 pomocnik powtarza obliczenia w float32, bo dla |x| ≥ 256 czynnik x² przechodził przez float16 i dawał NaN w drugiej pochodnej. Zwykły backward korzysta z fuzji wybranej przez forward. Rotary i SwiGLU przekazują hookom wynik całej fuzji raz na każdy odrębny tensor.
+
+- **9a** `e53e637`, K-1013 i Z-313. Przed poprawką 2 porażki dla tablic CuPy. Teraz oba kierunki idą wersją podstawową. Skalar NumPy nadal uruchamia cztery kernele. Kopia epsilon na urządzeniu usuwa synchronizację w zwykłym forwardzie.
+- **10** `d7d9b8a`. Rotary zapisuje pary do widoków jednej nowej tablicy. Backward odwraca znak sinusa. Przy pierwszym quick 3 błędy testu drugich pochodnych. Wspólną regułę trzeba zapisać dla całego węzła, bo fabryka przekazana w `rules` zwraca osobne funkcje dla każdego wejścia.
+- **11** `a1449f9`. GELU dokładne i przybliżone. Przed poprawką gradient float32 w AMP zaokrąglał się przez half. Teraz obliczany dla rodzica w oryginalnym typie. Testy osobno sprawdzają maskę NaN i wartości skończone.
+- **12** `7c6c718` i `6f21a30`. Wspólna funkcja tworzy fuzje Swish i SwiGLU. Bramkowanie tylko dla wbudowanej aktywacji Swish bez regularyzatora. Osobne testy podklasy, innej funkcji, kary aktywacji, powtórzonego argumentu i gradientów wag.
+
+**Pod i metodologia**. Wszystkie poniższe pomiary zdalne na wolnej RTX 4090, RunPod `au69fqegb04d24`, AMD Ryzen 9 7950X, `nproc 13`, CuPy 14.3.0. W każdym porównaniu od nowa zmierzono wersję z wyłączonymi kernelami na tym samym hoście. Czasy UTC, 2026-12-31. Pliki poza repo w `/workspace/tmp/f87/`. Wersje według `remote_gpu.py log`.
+
+| Zadanie F8.7-… | UTC | Kod | Zakres |
+|---|---|---|---|
+| s4rot | 02:29:46–02:29:54 | `e53e637 (clean)` | D3 rotary |
+| s4rope | 02:32:08–02:32:21 | `e53e637 + uncommitted changes` | Pominięty wynik. Pomocniczy skrypt nie przekazał pola gpu_median_ms do podsumowania. |
+| s4rope2 | 02:35:39–02:37:22 | `e53e637 + uncommitted changes` | A/B rotary i Nsight |
+| s4gp | 02:38:22–02:38:38 | `e53e637 + uncommitted changes` | D3 GELU |
+| s4gelu | 02:42:47–02:44:39 | `d7d9b8a + uncommitted changes` | A/B GELU i Nsight |
+| s4sp | 02:47:27–02:47:42 | `a1449f9 + uncommitted changes` | D3 Swish i SwiGLU |
+| s4sw | 02:48:31–02:50:12 | `a1449f9 + uncommitted changes` | Swish przed współdzieleniem wzoru z SwiGLU, Nsight 16 → 4 uruchomienia, 0,360 → 0,071 ms |
+| s4glu | 02:54:34–02:56:22 | `7c6c718 + uncommitted changes` | Ostateczny wspólny wzór Swish i SwiGLU, Nsight dla SwiGLU |
+| s4models | 03:00:46–03:10:54 | `7c6c718 + uncommitted changes` | M3 do 03:04:11, mały LLaMA do 03:07:38, następnie M2 |
+| s4profile | 03:11:39–03:12:52 | `6f21a30 + uncommitted changes` | M3, profile i Nsight |
+
+**D3.** Dwie serie po 5 par median z 30 wywołań po rozgrzewce w jednym procesie na wariant aktywacji. Mediany ms, `cupy.fuse` → `ElementwiseKernel`. Rotary 64×4×128×32 (ten sam kernel dla odwrotności), pozostałe 64×128×512. Różnice mniejsze od 20%, więc wszędzie zostaje `cupy.fuse`. Stałe liczone przed wywołaniem, w half obliczenia w float32.
+
+| Sonda | float32 forward | float32 backward | float16 forward | float16 backward |
+|---|---|---|---|---|
+| s4rot | 0.0194 → 0.0186 oraz 0.0191 → 0.0184 | jw. | 0.0181 → 0.0175 oraz 0.0180 → 0.0173 | jw. |
+| s4gp tanh | 0.0233 → 0.0234 oraz 0.0252 → 0.0239 | 0.0261 → 0.0232 oraz 0.0258 → 0.0236 | 0.0234 → 0.023 oraz 0.0236 → 0.023 | 0.0236 → 0.0236 oraz 0.0238 → 0.0234 |
+| s4gp erf | 0.0233 → 0.0233 oraz 0.0235 → 0.0233 | 0.0242 → 0.0241 oraz 0.0243 → 0.0237 | 0.0242 → 0.0239 oraz 0.0254 → 0.0243 | 0.0237 → 0.0232 oraz 0.0235 → 0.023 |
+| s4sp Swish | 0.0236 → 0.0231 oraz 0.0245 → 0.0232 | 0.024 → 0.0235 oraz 0.0239 → 0.0233 | 0.0249 → 0.0242 oraz 0.0238 → 0.0231 | 0.0257 → 0.025 oraz 0.0238 → 0.0236 |
+| s4sp SwiGLU | 0.0235 → 0.023 oraz 0.0234 → 0.0231 | 0.0254 → 0.0248 oraz 0.0253 → 0.0248 | 0.0238 → 0.0232 oraz 0.0236 → 0.0233 | 0.025 → 0.0245 oraz 0.0248 → 0.0244 |
+
+**D9.** Dwie serie po pięć par procesów off → on na RTX 4090, Ryzen 9 7950X, `nproc 13`, wersje z tabeli powyżej. Q1/mediana/Q3 z median procesów w ms i procent skrócenia. Sufiks 0 bez AMP, 1 z AMP, f forward, b backward, s pełny krok. Dla każdej operacji 60 powtórzeń po 5 rozgrzewkach. We wszystkich wariantach obu kierunków kwartyle rozłączne i czas krótszy o co najmniej 59%. Wszystkie fuzje spełniają próg operacji. Po połączeniu kodu Swish i SwiGLU powtórzono pomiar obu, tabela zawiera nowszy wynik.
+
+| Operacja i rozmiar | Seria 1 | Seria 2 |
+|---|---|---|
+| rotary m3 64x4x128x32-0f | 0.1981/0.2027/0.2032 → 0.0337/0.036/0.0363 (82.24%) | 0.1987/0.1998/0.2027 → 0.0348/0.0354/0.0356 (82.28%) |
+| rotary m3 64x4x128x32-0b | 0.1731/0.1734/0.1808 → 0.0403/0.0439/0.0443 (74.68%) | 0.1745/0.1765/0.1835 → 0.0413/0.0416/0.0426 (76.43%) |
+| rotary m3 64x4x128x32-1f | 0.2774/0.2803/0.2807 → 0.0466/0.0508/0.0514 (81.88%) | 0.2817/0.2898/0.2989 → 0.0463/0.0488/0.0515 (83.16%) |
+| rotary m3 64x4x128x32-1b | 0.2042/0.2046/0.2047 → 0.0523/0.0548/0.0572 (73.22%) | 0.2084/0.2101/0.2127 → 0.0526/0.0535/0.0549 (74.54%) |
+| GELU m3_ffn 64x128x512-0f | 0.2193/0.2254/0.2256 → 0.0309/0.031/0.0312 (86.25%) | 0.2245/0.2245/0.2265 → 0.031/0.0312/0.0313 (86.1%) |
+| GELU m3_ffn 64x128x512-0b | 0.503/0.5035/0.5042 → 0.0513/0.0514/0.0515 (89.79%) | 0.4996/0.5033/0.5033 → 0.0514/0.0515/0.0516 (89.77%) |
+| GELU exact 64x128x512-0f | 0.1566/0.1567/0.1586 → 0.0309/0.031/0.0314 (80.22%) | 0.1597/0.1605/0.1613 → 0.031/0.0312/0.0313 (80.56%) |
+| GELU exact 64x128x512-0b | 0.3412/0.3413/0.3417 → 0.0507/0.0507/0.0508 (85.15%) | 0.3406/0.3408/0.3427 → 0.051/0.0512/0.0512 (84.98%) |
+| GELU 1024x1024-0f | 0.1674/0.1688/0.1697 → 0.0192/0.0194/0.02 (88.51%) | 0.1638/0.1658/0.1722 → 0.019/0.019/0.0193 (88.54%) |
+| GELU 1024x1024-0b | 0.1706/0.1759/0.1777 → 0.0277/0.0278/0.0286 (84.2%) | 0.1724/0.1727/0.1728 → 0.028/0.0286/0.0287 (83.44%) |
+| GELU m3_ffn 64x128x512-1f | 0.285/0.2878/0.2941 → 0.0534/0.0536/0.0546 (81.38%) | 0.2681/0.2779/0.2852 → 0.0528/0.0529/0.0532 (80.96%) |
+| GELU m3_ffn 64x128x512-1b | 0.4671/0.4686/0.4696 → 0.0514/0.0527/0.0528 (88.75%) | 0.4401/0.4647/0.4659 → 0.0513/0.0514/0.0518 (88.94%) |
+| GELU exact 64x128x512-1f | 0.1971/0.208/0.2269 → 0.0529/0.0535/0.0546 (74.28%) | 0.1865/0.1903/0.1928 → 0.0526/0.0526/0.0531 (72.36%) |
+| GELU exact 64x128x512-1b | 0.3702/0.371/0.3757 → 0.0512/0.0517/0.0531 (86.06%) | 0.3498/0.3687/0.3692 → 0.0511/0.0516/0.0518 (86.0%) |
+| GELU 1024x1024-1f | 0.2421/0.2432/0.2489 → 0.032/0.0351/0.0355 (85.57%) | 0.2288/0.2309/0.2361 → 0.0306/0.0314/0.0317 (86.4%) |
+| GELU 1024x1024-1b | 0.2095/0.2155/0.2187 → 0.0286/0.0321/0.0331 (85.1%) | 0.2044/0.2046/0.2048 → 0.0283/0.0285/0.0287 (86.07%) |
+| Swish ffn 64x128x512-0f | 0.1814/0.1832/0.1833 → 0.0307/0.0314/0.0335 (82.86%) | 0.1824/0.1825/0.1837 → 0.0312/0.0313/0.0315 (82.85%) |
+| Swish ffn 64x128x512-0b | 0.2029/0.2039/0.2039 → 0.0513/0.0516/0.0549 (74.69%) | 0.2028/0.2037/0.2048 → 0.052/0.0522/0.0523 (74.37%) |
+| Swish ffn 64x128x512-1f | 0.2235/0.2242/0.2246 → 0.0533/0.0537/0.0587 (76.05%) | 0.2209/0.2223/0.2235 → 0.0539/0.0541/0.0543 (75.66%) |
+| Swish ffn 64x128x512-1b | 0.2202/0.2208/0.2217 → 0.0515/0.0521/0.0543 (76.4%) | 0.2186/0.2191/0.2206 → 0.0527/0.0532/0.0533 (75.72%) |
+| SwiGLU llama 64x128x512-0f | 0.2202/0.2208/0.222 → 0.0706/0.0712/0.0747 (67.75%) | 0.2172/0.2174/0.2179 → 0.0718/0.0723/0.0725 (66.74%) |
+| SwiGLU llama 64x128x512-0b | 0.3224/0.3231/0.3245 → 0.1291/0.1305/0.1319 (59.61%) | 0.3207/0.3209/0.321 → 0.1295/0.1302/0.1316 (59.43%) |
+| SwiGLU llama 64x128x512-1f | 0.27/0.2714/0.2751 → 0.0964/0.0977/0.0979 (64.0%) | 0.2672/0.2683/0.2684 → 0.0962/0.0963/0.0974 (64.11%) |
+| SwiGLU llama 64x128x512-1b | 0.296/0.297/0.297 → 0.0925/0.0936/0.0943 (68.48%) | 0.294/0.2953/0.2954 → 0.0931/0.0933/0.094 (68.41%) |
+
+Nsight Systems w tych samych zadaniach, bez AMP, forward + backward wraz z utworzeniem gradientu. Rotary 33 → 4 uruchomienia kerneli na powtórzenie i suma czasów 0,108 → 0,021 ms. SwiGLU 20 → 5 i 0,510 → 0,188 ms. Dla GELU ślad objął trzy przypadki razem z rozgrzewką dwóch kolejnych. Na cały ślad 3282 → 402 uruchomienia i 40,550 → 5,345 ms, bez przeliczenia na pojedynczą operację.
+
+**D9, całe modele**. RTX 4090, Ryzen 9 7950X, `nproc 13`, `7c6c718 + uncommitted changes` (`s4models`, kod biblioteki jak w `6f21a30`). Po 30 kroków po 5 rozgrzewkach. Osobne procesy na model i tryb AMP, wszystkie kernele off → on, dwie serie po 5 par. Wielkości M2 i M3 z benchmarku. LLaMA d=128, 4 warstwy, 4 głowy Q i KV, FFN 512, kontekst 128, partia 64, słownik 65 jak w M3. Każda seria ma rozłączne kwartyle. Przy dużym rozrzucie między seriami porównujemy tylko wewnątrz serii. M2 i M3 w obu trybach szybsze, próg spowolnienia 3% nie został przekroczony. Tabela obejmuje też kernele poprzednich sesji.
+
+| Krok | Seria 1 | Seria 2 |
+|---|---|---|
+| m3-0s | 18.4016/18.4608/18.4725 → 12.9249/13.1161/13.1825 (28.95%) | 22.3666/23.8237/24.4799 → 15.0616/15.5662/16.9265 (34.66%) |
+| m3-1s | 22.0821/28.3813/28.661 → 16.1319/16.4623/18.2771 (42.0%) | 21.8272/22.1037/22.2825 → 16.1025/16.2299/16.2655 (26.57%) |
+| llama-0s | 17.2671/17.3979/17.5579 → 12.6629/12.7474/12.9816 (26.73%) | 17.3821/22.0656/22.7482 → 12.9865/15.415/15.937 (30.14%) |
+| llama-1s | 25.9828/25.9971/26.4414 → 19.5311/20.4265/20.4361 (21.43%) | 25.8018/26.5222/26.8704 → 19.5512/19.9253/21.3477 (24.87%) |
+| m2-0s | 11.8428/11.9572/12.0783 → 9.2996/9.9703/9.9915 (16.62%) | 10.6269/11.0399/11.3776 → 8.3848/8.4274/8.7483 (23.66%) |
+| m2-1s | 12.9716/13.1429/13.2059 → 10.3275/11.0311/11.3142 (16.07%) | 10.4623/10.4692/10.7121 → 8.7999/8.8059/9.8533 (15.89%) |
+
+**Krok 13, sesja 6 zostaje w planie.** `--profile m3`, po 30 kroków, RTX 4090, Ryzen 9 7950X, `nproc 13`, `6f21a30 + uncommitted changes` (`s4profile`). Profil podaje rozłączne czasy hosta. Z `_attend` wyłączone są m.in. oba mnożenia macierzy i softmax, który ma własną kategorię. Udział to suma średnich czasów kategorii attention scores i softmax podzielona przez medianę kroku w tym samym profilu. Decyzja dla kerneli on bez Nsight. Bez AMP (1,043 + 0,341) / 13,7869 = **10,04%**, tuż nad progiem 10%. Z AMP 8,48%. Dodatkowy ślad Nsight z NVTX potwierdza kierunek (10,32% i 8,50%). Kolumny czasowe w ms na krok.
+
+| AMP | Kernele | attention scores | softmax | Krok | Udział | Nsight, uruchomienia | Nsight, suma czasów kerneli |
+|---|---|---:|---:|---:|---:|---:|---:|
+| off | off | 1,189 | 0,387 | 21,2360 | 7,42% | 2061 | 8,021 |
+| off | on | 1,043 | 0,341 | 13,7869 | 10,04% | 1033 | 6,139 |
+| on | off | 1,184 | 0,371 | 23,6276 | 6,58% | 2378 | 7,220 |
+| on | on | 1,157 | 0,337 | 17,6207 | 8,48% | 1350 | 5,493 |
+
+**Weryfikacja lokalna**. Intel Core i5-4460, GTX 1060. Wersje jak w tabeli, `+ uncommitted changes` przed każdym commitem. Quick 9a na backendzie i warstwach, potem dla każdej fuzji ścieżki z planu oraz `tests/scripts/test_benchmark.py` i `tests/nn/test_second_order_models.py`. Wszystkie końcowe kontrole 0 failed/skipped/xfailed, Ruff 9 bez wzrostu.
+
+| Krok | Baza | CPU | Wolne CPU | GPU |
+|---|---|---:|---:|---:|
+| 9a, przed i po dodaniu kontroli synchronizacji | `83a1b83` | 1323 | 14 | 540 |
+| 10 | `e53e637` | 1503 | 43 | 591 |
+| 11 | `d7d9b8a` | 1503 | 43 | 609 |
+| 12 Swish | `a1449f9` | 1503 | 43 | 617 |
+| 12 SwiGLU, przed i po wzmocnieniu testu half | `7c6c718` | 1503 | 43 | 633 |
+| 13 profil | `6f21a30` | 1504 | 43 | 633 |
+
+`compare.py 5684988 --device gpu`, przełącznik wyłączony, cztery procesy na wersję. Wyniki i gradienty bitowo zgodne dla LayerNorm i rotary na `e53e637`, obu GELU na `d7d9b8a`, Swish na `a1449f9`, Swish i FeedForward z bramką (w tym gradienty trzech wag) na `7c6c718`, zawsze z niezacommitowanymi zmianami.
+
+`mutate.py --gpu`, `7c6c718 + uncommitted changes`, 7/7 detected przed dodatkowym testem pustych sekwencji. W `test_kernels.py` usunięcie warunku na tablicę epsilon wykrył `test_layernorm_epsilon_dispatch[float32]`. `test_fusion_values_and_gradients` w float64 wykrył znak sinusa, 0,04715 zamiast 0,044715, brak drugiego składnika pochodnej osobno GELU i Swish oraz zamianę ga z gb. Pominięcie warunku na regularyzator wykrył `test_swiglu_layer_selection[regularizer]`.
+
+Poza repo na GTX 1060, i5-4460, `7c6c718 + uncommitted changes`, 10/10 iloczynów hesjanu i wektora zgodnych z PyTorchem. EncoderBlock z rotary i SwiGLU, float64, wejście i wszystkie wagi, ziarna 0–4, kernele off i on. W testach half błąd L2 wobec torch float64 nie większy od błędu wersji podstawowej na wspólnych skończonych pozycjach. Tam, gdzie wersja podstawowa przepełnia pośrednie wartości, wymagana zgodność z zaokrąglonym wynikiem torch.
+
+**Weryfikacja końcowa D-259**. `6f21a30 + uncommitted changes` (profil i jego test). Intel Core i5-4460, `check.py quick tests --slow -n 4`, 22 402 szybkie i 157 wolnych CPU passed, 0 failed/skipped/xfailed, 400 s. Ruff 9 bez wzrostu. Równolegle RunPod `au69fqegb04d24`, `F8.7-s4verify`, RTX 4090, Ryzen 9 7950X, `nproc 13`, `6f21a30 + uncommitted changes`, domyślne przykłady z `--device gpu`, kernele on.
+
+| Przebieg | UTC | Wynik |
+|---|---|---|
+| M2 | 03:15:44–03:16:34 | accuracy 82,23% |
+| M2 AMP | 03:16:34–03:17:19 | accuracy 82,17% |
+| M3 | 03:17:19–03:17:59 | strata walidacyjna 1,515304 |
+| M3 AMP | 03:17:59–03:18:43 | strata walidacyjna 1,523535 |
+| `pytest -m gpu -q` | 03:18:43–03:23:41 | 13 797 passed, 22 581 deselected, 158 ostrzeżeń, 291,09 s |
+
+Progi M2 ≥70% i M3 ≤1,9 spełnione w obydwu trybach. GPU 0 failed/skipped/xfailed. Bez nowych K, Z i Q. Poziomy modułów bez zmian. Pełne testy GPU i A/B na GTX 1060 oraz lokalny `check.py full --sequential` czekają na F8.7-C (D-259). Sesja 5 obejmie kroki 14–15. Sesja 6 obejmie kroki 17–18. Wszystkie zadania zakończone, pod RUNNING pozostawiony właścicielowi (D-090).
 
 ### Przegląd F8.10-C, sesja 2, kroki 4a, 4b i 4–8 (2026-12-31)
 
@@ -1742,6 +1856,8 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- **Ostatni komplet** F8.10-C, sesja 2, `check.py full` na `fd96f7b + uncommitted changes` (tylko nowe testy), i5-4460 i GTX 1060. CPU 22 401, wolne CPU 157, GPU 13 722 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 509 s. Dodatkowo wolne GPU 1 passed (różnice skończone).
+
 - F8.10 E, sesja 2, krok 8 (`6e86681`), `check.py full` na `1fc64cc + uncommitted changes`, i5-4460 i GTX 1060. CPU 22 384, wolne CPU 157, GPU 13 705 passed, 0 failed/skipped/xfailed. Ruff 9 bez wzrostu. 423 s. Dodatkowo wolne GPU 1 passed (różnice skończone).
 - F8.10-C, `check.py full` na czystej kopii `d519e98 + uncommitted changes` (tylko nowe testy, bez kandydata kroku 4), i5-4460 i GTX 1060. CPU 22 195, wolne CPU 157, GPU 13 558 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 511 s. **Krok 4** (`70e4585 + uncommitted changes`) tylko kontrole częściowe, w tym 3 wolne GPU passed.
 
@@ -1806,7 +1922,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
-| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | F8.7 E2 potwierdza L4 kerneli normalizacji na ostatniej osi. F8.7 E1 potwierdza przełącznik kerneli, odtworzenie w checkpoint i import bez CuPy. Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. F3.2N potwierdziło obsługę oczekującego ziarna w `checkpoint` na CPU i GPU. F4.3a potwierdza zgodność pierwszej permutacji i szumu po odczycie stanu z CPU z CuPy (K-605). |
+| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | F8.7 E4 potwierdza fuzje rotary, GELU, Swish i SwiGLU oraz reguły drugiego rzędu (D-278). K-1013 zamknięte. F8.7 E2 potwierdza L4 kerneli normalizacji na ostatniej osi. F8.7 E1 potwierdza przełącznik kerneli, odtworzenie w checkpoint i import bez CuPy. Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. F3.2N potwierdziło obsługę oczekującego ziarna w `checkpoint` na CPU i GPU. F4.3a potwierdza zgodność pierwszej permutacji i szumu po odczycie stanu z CPU z CuPy (K-605). |
 | Tensor, Parameter, autograd | `core/autograd.py`, `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | F8.10 E kroki 1–3 dodają `autograd.grad` z opcją `create_graph`. Sesja 2 dodaje `backward(create_graph=True)` i `grad_tensor` (`ae32889`), naprawia K-1014–K-1016. AMP, checkpoint i pełna weryfikacja hooków z grafem gradientu w sesji 3. F4.1N sprawdza kształty danych i gradientów przed zapisem (K-447). Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). F3.1N potwierdziło zwalnianie grafu po `backward` oraz odtwarzanie losowań i `autocast` w `checkpoint` na CPU i GPU. F3.2N zamknęło K-099, K-109, K-220, K-221, K-420, K-422, K-424 i K-427. F3.2aN zamknęło K-423, K-425, K-428, K-430 i K-431. F3.9N zamknęło K-419. F3.14b zamknęło K-421 w rdzeniu (D-091). F3.26N zamknęło K-015. `Parameter.to_compute` normalizuje wagę przed rzutowaniem w `autocast`. F2.7N potwierdziło D-062 (K-252). F4.8N potwierdza wspólne `requires_grad` parametru i mastera (K-591). F5.1a i F5.2 potwierdzają zgodność metod `Tensor` z `ops`, w tym `reshape`, `transpose`, `all` i `any`. F8.1 potwierdza natywną kolejność bajtów i wczytywanie danych i gradientów zgodne z D-216. F8.3 potwierdza L4 dla zamrażania przez `Parameter.frozen`, także w AMP i checkpoint (D-252). F8.9 łączy gradienty wyjścia i kar aktywacji w jednej rekalkulacji na segment. |
 | Operacje (116 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | F8.10 E2 obejmuje pochodne drugiego rzędu według D8 planu, także dla aktywacji, strat, okien i upsamplingu. Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. F3.2N zamknęło K-109, K-221, K-313 i K-350, a F3.2aN K-429. F3.14b potwierdziło zwalnianie grafu bez `backward` dla wszystkich 89 operacji z gradientem. F5.1–F5.2 potwierdzają typy osi, liczb powtórzeń, szerokości i współczynników oraz ich zmianę przed `backward` na CPU i GTX 1060. F6.0a: `sin` i `cos` w rejestrze (91 operacji z gradientem), `ignore_index` i `label_smoothing` w `nll_loss` i `cross_entropy` zgodne z torch na CPU i GTX 1060. F8.1 obejmuje duże redukcje float16 poza autocast i docelowy rozmiar w upsample (D-231). |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. F4.10c: kontrola skończoności z jednym odczytem na urządzenie, trening małych M1–M3 zgodny z `torch.autocast` i `GradScaler` (GPU). |

@@ -51,6 +51,22 @@ def test_quick_mode_writes_complete_json(lunar, tmp_path):
         assert entry.get("forward_gpu", entry.get("step_gpu")) is None
 
 
+def test_fusion_cases_and_attention_profile(lunar, tmp_path):
+    output = tmp_path / "fusions.json"
+    names = ["rotary", "gelu", "swish", "swiglu"]
+    benchmark.main(["--quick", "--suite", "ops", "--ops", *names, "--output", str(output)])
+    entries = json.loads(output.read_text(encoding="utf-8"))["ops"]
+    assert {row["op"] for row in entries} == set(names)
+    for row in entries:
+        assert row["forward"]["median_ms"] > 0 and row["backward"]["median_ms"] > 0
+
+    benchmark.main(["--quick", "--profile", "m3", "--output", str(output)])
+    model, = json.loads(output.read_text(encoding="utf-8"))["models"]
+    categories = {c["category"]: c for c in model["profile"]["categories"]}
+    for name in ("attention scores", "softmax", "matmul"):
+        assert categories[name]["host_ms_per_step"] > 0
+
+
 def test_profile_restores_library_functions(lunar, tmp_path):
     from lunarlearn.core.tensor import ops
     from lunarlearn.core.tensor.tensor import Tensor

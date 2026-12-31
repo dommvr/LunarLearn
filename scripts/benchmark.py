@@ -4,8 +4,8 @@ The benchmark answers two questions: how long one training step of the three
 milestone models takes (M1 MLP, M2 CNN, M3 character GPT, with and without
 mixed precision, and on request M3L, a GPT large enough to gain from it), and
 how long the forward and backward passes of a few operations take for several
-sizes (matmul, conv2d through im2col, softmax, LayerNorm, GELU, embedding and
-an Adam step).
+sizes (matmul, conv2d through im2col, softmax, LayerNorm, rotary, GELU, Swish,
+SwiGLU, embedding and an Adam step).
 
 Every measurement warms up first, synchronizes the GPU before reading the clock
 and reports the median and mean of the repetitions. On the GPU an operation also
@@ -668,6 +668,8 @@ _PROFILE_TARGETS = [
     ("lunarlearn.nn.layers.conv_nd.ConvND", "forward", "conv (pad, reshape, transpose)", True),
     ("lunarlearn.nn.transformer.multihead_attention.MultiHeadAttention", "forward",
      "attention (rotary, mask, reshape)", True),
+    ("lunarlearn.nn.transformer.attention.scaled_dot_product_attention.ScaledDotProductAttention",
+     "_attend", "attention scores", True),
     ("lunarlearn.nn.layers.embedding.Embedding", "forward", "embedding (lookup, add.at backward)", True),
     ("lunarlearn.amp.amp", "_walk_and_cast", "astype, to_compute", True),
     ("lunarlearn.core.tensor.tensor.Tensor", "astype", "astype, to_compute", True),
@@ -997,7 +999,7 @@ def parse_args(argv=None):
     parser.add_argument("--models", nargs="+", choices=sorted(MODELS), default=list(DEFAULT_MODELS),
                         help="Models to measure. m3l is a larger GPT that runs only on request.")
     parser.add_argument("--ops", nargs="+", choices=[*OPS, "adam"], default=None,
-                        help="Operations to measure. Defaults to all.")
+                        help="Default: all. In quick mode request rotary, swish and swiglu explicitly.")
     parser.add_argument("--amp", choices=("off", "on", "both"), default="both",
                         help="Mixed precision variants on the GPU. The CPU always runs without AMP.")
     parser.add_argument("--steps", type=int, help="Measured training steps per model (default 30, quick 3).")
