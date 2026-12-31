@@ -580,14 +580,16 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). Sesja 3 zaczyna się od K-1017 i K-1018 (krok 8a, D-276). Sesja 3a naprawia błędy z przeglądu sesji 3 (kroki 12a–12c, D-281), a sesja 3b po przeglądzie sesji 3a (krok 12d, D-282). Sesja 4 zaczyna się od K-1027 (krok 12e, D-283). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016, K-1021–K-1027 (Z-318, Z-319, Z-320, Z-321) | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F8.11a | T+N | Warunkowe, krótkie: część F8.11 odłożona z powodu zmiany `requires_grad` przy żywej pochodnej z `checkpoint` (D-284). Po F8.10, sesji 4 | przebieg bez `checkpoint`, torch | K-1027, K-014, K-644 (część odłożona) | Codex · high |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
+| F8.12a | T+N | Warunkowe, krótkie: część F8.12 odłożona z powodu zmiany `requires_grad` przy żywej pochodnej z `checkpoint` (D-284). Po F8.10, sesji 4 | przebieg bez `checkpoint`, pętla torch | K-1027, K-894 (część odłożona) | Codex · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.14 | F | Przykład `examples/04_tiny_stories.py` i loader `load_tiny_stories` (D-227) | strata walidacji, próbki ocenione przez właściciela | Z-277 | Codex · high, pod RTX 4090 |
 | F8.15 | R | Punkt kontrolny F8 → rozpisanie F9 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
-F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
 Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
@@ -730,9 +732,9 @@ K-1010: kara zwrócona przez `ActivationHook` jako liczba działa w segmencie ja
 - *Do ustalenia w etapie P:* które reguły backward dostają wersję na operacjach `Tensor` (co najmniej operacje potrzebne w F8.11 i F8.12: MLP i małe sieci splotowe z typowymi aktywacjami i normalizacjami), czytelny błąd dla pozostałych, zachowanie z AMP i `LossScaler`, `checkpoint`, hookami gradientu i `no_grad`, pamięć grafu, testy tabelaryczne po rejestrze operacji.
 - *Gotowe, gdy:* gradient gradientu (iloczyn Hessianu z wektorem, gradient normy gradientu) zgadza się z `torch.autograd.grad(create_graph=True)` i różnicami skończonymi w float64 dla operacji z zakresu, na CPU i `gpu`, a M1–M3 są bitowo bez zmian i nie wolniejsze (`scripts/compare.py`).
 
-**F8.11 — odmrożenie regularyzatorów** po F8.10: `Jacobian`, `HessianTrace` i `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161). Wyrocznia: `torch.autograd.functional.jacobian` i `hvp`, a estymator Hutchinsona przy stałym ziarnie wobec dokładnego śladu na małym modelu.
+**F8.11 — odmrożenie regularyzatorów** po F8.10: `Jacobian`, `HessianTrace` i `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161). Wyrocznia: `torch.autograd.functional.jacobian` i `hvp`, a estymator Hutchinsona przy stałym ziarnie wobec dokładnego śladu na małym modelu. Bez zmian `requires_grad` przy żywej pochodnej z `checkpoint`, taka część idzie do F8.11a (D-284).
 
-**F8.12 — kary WGAN-GP i R1** w `nn/gans/utils.py` (K-894) po F8.10. Dziś przy włączonym gradiencie zgłaszają `NotImplementedError` (D-204). Wyrocznia: pętla torch z `create_graph=True` i trening GAN z karą na mieszaninie gaussów. Z AMP norma gradientu wejścia jest liczona po odskalowaniu (K-255, F7.13N).
+**F8.12 — kary WGAN-GP i R1** w `nn/gans/utils.py` (K-894) po F8.10. Dziś przy włączonym gradiencie zgłaszają `NotImplementedError` (D-204). Wyrocznia: pętla torch z `create_graph=True` i trening GAN z karą na mieszaninie gaussów. Z AMP norma gradientu wejścia jest liczona po odskalowaniu (K-255, F7.13N). Bez zmian `requires_grad` przy żywej pochodnej z `checkpoint`, taka część idzie do F8.12a (D-284).
 
 **F8.13 — kwantyzacja: odmrożenie** (D-009, K-021, K-198, K-475). `quantization/` (ok. 270 linii) jest zamrożone od F0. Zadanie T, N: najpierw testy fake quantization (8 i 4 bity, STE) wobec wzoru i `torch.fake_quantize_per_tensor_affine`, potem naprawa. Dane dla slotu `quantization.error` eksportuje W8.
 
@@ -1612,6 +1614,9 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F8.11 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.11 w §4, plan docs/plans/F8.10.md oraz w docs/STATUS.md D-008, D-127, D-136 (pkt 7), K-014, K-398, K-644 i Z-161.
 Zakres testów: tests/nn/regularizers/. Zakres naprawy: lunarlearn/nn/regularizers/jacobian.py, hessian_trace.py i contractive.py. Moduły przestają być zamrożone: zaktualizuj listę w STATUS.md.
+Ograniczenie (K-1027, D-284): nie zmieniaj `requires_grad` ani `frozen` żadnego tensora lub parametru, dopóki żyje pochodna z `create_graph=True` policzona przez `checkpoint`. Dotyczy to biblioteki i testów.
+Zmiana przed forwardem albo po zwolnieniu pochodnej jest dozwolona. Jeśli jakaś część zadania wymaga takiej zmiany, nie rób jej i nie obchodź problemu. Zostaw ją na F8.11a (po sesji 4 F8.10), a resztę zadania dokończ.
+Odłożony przypadek ma dawać czytelny błąd, nie cichy zły gradient. W STATUS.md zapisz: miejsce w kodzie, scenariusz, brakujący test i to, które K zostają przez to otwarte. W raporcie napisz, czy F8.11a jest potrzebne.
 
 COMMIT 1 — testy: kara i jej gradient po wagach wobec `torch.autograd.functional.jacobian` i `hvp` na małym MLP i małej sieci splotowej (CPU float64, `gpu` float32); estymator Hutchinsona przy stałym ziarnie wobec dokładnego śladu w tolerancji wynikającej z liczby próbek; `Contractive` z podpisem `activity_loss(output, inputs, layer, *args, **kwargs)` (K-644) na warstwie wywołanej z dodatkowymi argumentami; `Trainer` z każdą karą, z AMP.
 COMMIT 2 — naprawa przez API z F8.10. Usuń odwołanie do nieistniejącego `backend.BACKWARD_CREATE_GRAPH`.
@@ -1630,6 +1635,23 @@ Zakres: commity z `git log --oneline --grep="^F8.11:"`.
 Oprócz punktów szablonu sprawdź:
 1. Każda kara wewnątrz `checkpoint` (F8.9) i z AMP: wynik jak bez nich.
 2. Wzory w docstringach wobec publikacji (Rifai i in. 2011 dla `Contractive`, Hutchinson dla śladu).
+3. Ograniczenie z D-284: kod i testy nie zmieniają `requires_grad` ani `frozen` przy żywej pochodnej z `checkpoint`. Odłożone części dają czytelny błąd i są opisane w STATUS.md dla F8.11a.
+```
+
+#### F8.11a — regularyzatory: część odłożona z F8.11 (T+N, warunkowe)
+
+**Tylko jeśli F8.11 coś odłożyło (D-284).** Po F8.10 E, sesji 4 (krok 12e, K-1027). W przeciwnym razie zadania nie ma.
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.11a (typ T+N, krótkie). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, prompt F8.11 oraz w docs/STATUS.md D-283, D-284, K-1027 i listę części odłożonych z F8.11.
+Najpierw sprawdź, że krok 12e planu docs/plans/F8.10.md jest odhaczony, a K-1027 zamknięte. Jeśli nie, przerwij i zgłoś to.
+Zakres: wyłącznie części odłożone z F8.11, w plikach z zakresu F8.11. Nie zmieniaj `core/`.
+
+COMMIT 1 — testy: odłożone scenariusze ze zmianą `requires_grad` lub `frozen` przy żywej pochodnej z `checkpoint`, wobec torch bez segmentu i przebiegu bez `checkpoint` (CPU float64, `gpu` float32).
+COMMIT 2 — naprawa: usuń tymczasowy błąd i dokończ odłożoną część. Zamknij K, które F8.11 zostawiło otwarte.
+Kontrola czułości: gradient odmrożonych wag pominięty, stan `requires_grad` nieprzywrócony.
 ```
 
 #### F8.12 — kary WGAN-GP i R1 (T+N)
@@ -1639,6 +1661,9 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F8.12 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.12 w §4, plan docs/plans/F8.10.md oraz w docs/STATUS.md K-255, K-894, D-204 i sekcje F7.13N i F7.13a (docs/archive/F7.md po F8.0).
 Zakres testów: tests/nn/gans/. Zakres naprawy: lunarlearn/nn/gans/utils.py i gan.py.
+Ograniczenie (K-1027, D-284): nie zmieniaj `requires_grad` ani `frozen` żadnego tensora lub parametru, dopóki żyje pochodna z `create_graph=True` policzona przez `checkpoint`. Dotyczy to biblioteki i testów.
+Zmiana przed forwardem albo po zwolnieniu pochodnej jest dozwolona. Jeśli jakaś część zadania wymaga takiej zmiany, nie rób jej i nie obchodź problemu. Zostaw ją na F8.12a (po sesji 4 F8.10), a resztę zadania dokończ.
+Odłożony przypadek ma dawać czytelny błąd, nie cichy zły gradient. W STATUS.md zapisz: miejsce w kodzie, scenariusz, brakujący test i to, które K zostają przez to otwarte. W raporcie napisz, czy F8.12a jest potrzebne.
 
 COMMIT 1 — testy: `gradient_penalty` (WGAN-GP i R1), `r1_penalty` i `standard_penalty` dają gradient wag dyskryminatora równy pętli torch z `create_graph=True` (CPU float64, `gpu` float32, AMP z S ≠ 1 bez czynnika S²); `GAN.step` z karą wobec pętli torch przez kilka kroków; trening z karą na mieszaninie gaussów (próg jak w teście L3 GAN). Dzisiejszy `NotImplementedError` znika.
 COMMIT 2 — naprawa przez API z F8.10. Poza trybem wasserstein `gamma_gp` nadal pomijane albo czytelny błąd, według docstringu.
@@ -1657,6 +1682,23 @@ Zakres: commity z `git log --oneline --grep="^F8.12:"`.
 Oprócz punktów szablonu sprawdź:
 1. Wszystkie straty GAN z każdą karą, z AMP i bez, wobec pętli torch.
 2. Wznowienie treningu z karą ze stanu (G, D, oba optymalizatory, `G_ema`): wynik jak bez przerwy.
+3. Ograniczenie z D-284: kod i testy nie zmieniają `requires_grad` ani `frozen` przy żywej pochodnej z `checkpoint`. Odłożone części dają czytelny błąd i są opisane w STATUS.md dla F8.12a.
+```
+
+#### F8.12a — kary GAN: część odłożona z F8.12 (T+N, warunkowe)
+
+**Tylko jeśli F8.12 coś odłożyło (D-284).** Po F8.10 E, sesji 4 (krok 12e, K-1027). W przeciwnym razie zadania nie ma.
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.12a (typ T+N, krótkie). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, prompt F8.12 oraz w docs/STATUS.md D-283, D-284, K-1027 i listę części odłożonych z F8.12.
+Najpierw sprawdź, że krok 12e planu docs/plans/F8.10.md jest odhaczony, a K-1027 zamknięte. Jeśli nie, przerwij i zgłoś to.
+Zakres: wyłącznie części odłożone z F8.12, w plikach z zakresu F8.12. Nie zmieniaj `core/`.
+
+COMMIT 1 — testy: odłożone scenariusze ze zmianą `requires_grad` lub `frozen` przy żywej pochodnej z `checkpoint`, wobec torch bez segmentu i przebiegu bez `checkpoint` (CPU float64, `gpu` float32).
+COMMIT 2 — naprawa: usuń tymczasowy błąd i dokończ odłożoną część. Zamknij K, które F8.12 zostawiło otwarte.
+Kontrola czułości: gradient odmrożonych wag pominięty, stan `requires_grad` nieprzywrócony.
 ```
 
 #### F8.13 — kwantyzacja: testy (T)
@@ -1993,3 +2035,4 @@ Commit: "W{n}: ...".
 | 2026-12-31 | F8.10-C sesji 3: Z-318 i Z-319. Nowa sesja 3a planu F8.10 (kroki 12a–12c, K-1021–K-1024), bez poda, przed F8.11 i F8.12. Prompty F8.10-E i F8.10-C obejmują tę sesję. | Właściciel przyjął propozycje (D-281). |
 | 2026-12-31 | F8.10-C sesji 3a: Z-320. Nowa sesja 3b planu F8.10 (krok 12d, K-1025, K-1026), bez poda, przed F8.11 i F8.12. Prompty F8.10-E i F8.10-C obejmują tę sesję. | Właściciel przyjął propozycję (D-282). |
 | 2026-12-31 | F8.10-C sesji 3b: Z-321. Krok 12e (K-1027) na początku sesji 4 planu F8.10. Prompt F8.10-E obejmuje ten krok. | Właściciel przyjął propozycję (D-283). |
+| 2026-12-31 | F8.11 i F8.12: zakaz zmiany `requires_grad` przy żywej pochodnej z `checkpoint`. Nowe warunkowe F8.11a i F8.12a po sesji 4 F8.10. | Polecenie właściciela (D-284), K-1027. |
