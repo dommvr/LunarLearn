@@ -578,7 +578,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
 | F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157, K-1007, K-1008 (Z-308) | Codex · xhigh, C: Claude Code · high |
 | F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
-| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). Sesja 3 zaczyna się od K-1017 i K-1018 (krok 8a, D-276). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
+| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). Sesja 3 zaczyna się od K-1017 i K-1018 (krok 8a, D-276). Sesja 3a naprawia błędy z przeglądu sesji 3 (kroki 12a–12c, D-281). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016, K-1021–K-1024 (Z-318, Z-319) | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -587,7 +587,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
-F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 → F8.11 i F8.12. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3a włącznie → F8.11 i F8.12 (D-281, sesja 4 ich nie blokuje). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
 Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
@@ -1569,7 +1569,7 @@ Kontrolę czułości z kroków 4 i 8 zrób przed ostatnią pełną kontrolą.
 Raport zacznij od: (1) kroków i operacji odłożonych, z gałęzią, pomiarem i przyczyną, (2) kosztu łącznego M1–M3 wobec 1bfc102, (3) stanu K-1014. Potem reszta według AGENTS.md §7. Nie zaczynaj sesji 3.
 ```
 
-##### F8.10-E — realizacja (sesje 3 i 4)
+##### F8.10-E — realizacja (sesje 3, 3a i 4)
 
 **Agent · effort:** Codex · effort podany przy sesji w docs/plans/F8.10.md
 
@@ -1577,6 +1577,7 @@ Raport zacznij od: (1) kroków i operacji odłożonych, z gałęzią, pomiarem i
 Zadanie F8.10 — etap E: realizacja planu docs/plans/F8.10.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości. Przeczytaj też wstęp „Faza F8” w §6.
 Zmiana w `core/`: pełna kontrola przed każdym commitem z kodem biblioteki i wolne testy CPU w raporcie. Uruchamiaj `pytest -m "gpu and not slow"` i testy `slow` z `gpu` z zakresu sesji.
 Sesja 3 zaczyna się od kroku 8a (K-1017, K-1018, D-276): przeczytaj te wpisy i „Przegląd F8.10-C, sesja 2” w docs/STATUS.md.
+Sesja 3a to kroki 12a, 12b i 12c (K-1021–K-1024, D-281): przeczytaj te wpisy, Z-318, Z-319 i „Przegląd F8.10-C, sesja 3” w docs/STATUS.md. Stop w kroku 12b nie zwalnia z kroku 12c. Nie zaczynaj sesji 4.
 Przekroczenie 3% odkłada krok i nie przerywa sesji (D-275, §4 planu). Raport zacznij od kroków odłożonych i kosztu łącznego wobec 1bfc102.
 ```
 
@@ -1590,6 +1591,7 @@ Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem te
 Przeczytaj wstęp „Faza F8” w §6, opis F8.10 w §4 i cały plan docs/plans/F8.10.md. Zakres: ostatnia wykonana sesja planu. Ustal ją po odhaczonych krokach,
 a jej commity znajdź przez `git log --oneline --grep="^F8.10:"`. Jeśli odhaczone są wszystkie sesje — sprawdź całe zadanie i kryterium ukończenia.
 Po sesji 2 zakres to kroki 4a, 4b, 4, 5, 6, 7 i 8 razem (D-275). Kroki 1–3 sprawdził przegląd `8c117fc`, więc nie powtarzaj ich poza regresją po kroku 4a.
+Po sesji 3a zakres to kroki 12a–12c (D-281). Dodatkowo sprawdź losowe grafy z nieliniowymi hookami wewnątrz `checkpoint`, także zagnieżdżonego, wobec torch z `use_reentrant=False`.
 
 Oprócz punktów szablonu sprawdź:
 1. Losowe grafy z operacji z zakresu: gradient gradientu wobec torch i różnic skończonych w float64, CPU i `gpu`, także trzeci rząd na jednym przykładzie.
@@ -1985,3 +1987,4 @@ Commit: "W{n}: ...".
 | 2026-12-30 | F8.10: prompt rewizji P usunięty. Nowy gotowy prompt „F8.10-E, sesja 2” obejmuje K-1014, krok 4 i kroki 5–8, a jeden przegląd F8.10-C sprawdza całość. Przekroczenie 3% odkłada krok na lokalną gałąź zamiast zatrzymywać sesję. | Polecenie właściciela (D-275): jeden prompt dla Codexa i praca bez przerw. Przyrost jest mierzony wobec poprzedniego commita, bo krok 3 już przekracza próg wobec `1bfc102`. |
 | 2026-12-31 | F8.10: krok 8a na początku sesji 3 (K-1017, K-1018), dopisany do planu i promptu sesji 3 (D-276, Z-316). | Przegląd F8.10-C sesji 2, decyzja właściciela. |
 | 2026-12-31 | F8.7-C sesji 4 i 5: Z-317. Sesja 6 planu F8.7 zaczyna się od kroku 16a (GELU, Swish i SwiGLU w AMP przy `create_graph=True`, K-1019). | Właściciel przyjął propozycję (D-279). |
+| 2026-12-31 | F8.10-C sesji 3: Z-318 i Z-319. Nowa sesja 3a planu F8.10 (kroki 12a–12c, K-1021–K-1024), bez poda, przed F8.11 i F8.12. Prompty F8.10-E i F8.10-C obejmują tę sesję. | Właściciel przyjął propozycje (D-281). |
