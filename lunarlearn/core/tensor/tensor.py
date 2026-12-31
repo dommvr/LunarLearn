@@ -705,6 +705,7 @@ class Tensor(Stateful):
                 A complex replacement makes `backward()` raise RuntimeError.
                 With create_graph=True the argument is a Tensor. Return a new Tensor or
                 None, as in-place changes would not be recorded in the gradient graph.
+                The operations of the hook, e.g. g * 0.5, join the graph of the gradient.
         Returns:
             The hook function (so it can be removed later if desired).
         """
@@ -1025,7 +1026,8 @@ class Tensor(Stateful):
                 Defaults to create_graph.
             create_graph (bool): Also accumulate derivatives as Tensors in grad_tensor.
                 Defaults to False. The array grad stays independent for optimizers.
-                Call zero_grad() to break cycles, or use autograd.grad for penalties.
+                Both graphs stay in memory while grad_tensor exists. Call zero_grad() to
+                break cycles, or use autograd.grad for penalties, which stores nothing.
                 An ordinary backward clears grad_tensor wherever it accumulates.
 
         Raises:
@@ -1043,6 +1045,10 @@ class Tensor(Stateful):
             >>> loss = (x * x).sum()
             >>> loss.backward(retain_graph=True)  # x.grad = [2, 4]
             >>> loss.backward()                   # x.grad = [4, 8], the graph is released
+            >>> x.zero_grad()
+            >>> (x ** 3).sum().backward(create_graph=True)
+            >>> x.grad_tensor.sum().backward()    # adds 6x to x.grad = 3x**2 = [3, 12]
+            >>> x.grad                            # [9, 24], grad_tensor is None again
         """
         retain_graph = _retain_graph(retain_graph, create_graph)
         seed = grad

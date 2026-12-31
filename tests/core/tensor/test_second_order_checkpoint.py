@@ -191,6 +191,29 @@ def test_graph_lifetime(lunar, ops_backend, without_gc):
     assert count() == 0
 
 
+@pytest.mark.parametrize("fail", [False, True], ids=["replayed", "interrupted"])
+def test_kept_side_result_does_not_hold_the_replay(lunar, ops_backend, without_gc, fail):
+    kept, hidden = [], []
+
+    def segment(v):
+        h = lunar.ops.tanh(v)
+        kept.append(lunar.ops.exp(h))
+        hidden.append(weakref.ref(h))
+        if fail and len(kept) == 2:
+            raise ValueError("interrupted")
+        return h * h
+
+    x = lunar.Tensor([0.5, -1.], requires_grad=True)
+    y = checkpoint(segment, x).sum()
+    if fail:
+        with pytest.raises(ValueError, match="interrupted"):
+            y.backward()
+    else:
+        y.backward()
+    # The caller still owns exp(h), whose graph would otherwise lead back to h.
+    assert len(kept) == 2 and all(ref() is None for ref in hidden)
+
+
 def test_backward_with_a_frozen_input(lunar, ops_backend):
     x = lunar.Tensor([0.5, -1.], requires_grad=True)
     w = lunar.Tensor([2., 3.], requires_grad=True)

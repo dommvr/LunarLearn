@@ -45,13 +45,19 @@ def _seed(output, value, create_graph):
 def grad(outputs, inputs, grad_outputs=None, retain_graph=None, create_graph=False, allow_unused=False):
     """Compute sum_i J_i.T @ grad_outputs[i] for each input without changing .grad.
 
+    J_i is the Jacobian of outputs[i] with respect to the input. With create_graph=True
+    the result g is itself a function in the graph, so a loss may contain it. The
+    derivative of (g * v).sum() for a constant v is then the Hessian-vector product H @ v.
+
     Args:
         outputs (Tensor or Parameter or sequence): Differentiable results of any shape.
         inputs (Tensor or Parameter or sequence): Variables to differentiate with respect to.
         grad_outputs (array, Tensor or sequence, optional): One seed per output with
             matching shape and device. None means one for a single-element output.
+            Seeds that require a gradient are differentiated too.
         retain_graph (bool, optional): Keep the graph for another pass. Defaults to create_graph.
-        create_graph (bool): Request differentiable gradients. Defaults to False.
+        create_graph (bool): Request differentiable gradients, also under no_grad().
+            Defaults to False, which returns detached tensors.
         allow_unused (bool): Return None for unused inputs. Defaults to False.
 
     Returns:
@@ -63,6 +69,21 @@ def grad(outputs, inputs, grad_outputs=None, retain_graph=None, create_graph=Fal
         NotImplementedError: If a selected operation has no differentiable backward.
         RuntimeError: For invalid seeds, untracked tensors, complex or released paths
             or unused inputs unless allowed.
+
+    Notes:
+        The graph of the gradient refers to the arrays of the forward graph and adds its
+        own, so both stay in memory until a backward pass through g releases them or
+        g is dropped. Prefer this function to backward(create_graph=True) for penalties:
+        it stores no gradient on the weights, which would keep both graphs alive.
+        Under AMP pass a scaled loss and call amp.unscale(g) before computing the penalty.
+
+    Example:
+        >>> # WGAN-GP: loss + 10 * mean((||dD/dx|| - 1)**2)
+        >>> x.requires_grad = True
+        >>> score = critic(x)
+        >>> g, = autograd.grad(score.sum(), x, create_graph=True)
+        >>> length = ops.norm(g.reshape(len(g), -1), axis=1)
+        >>> (loss + 10 * ops.mean((length - 1) ** 2)).backward()
     """
     retain_graph = _retain_graph(retain_graph, create_graph)
     outputs = _tensors(outputs, "outputs")
