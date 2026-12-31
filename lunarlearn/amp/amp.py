@@ -34,7 +34,7 @@ class _AmpState:
     # Default op policy
     FP16_SAFE = {
         "abs", "neg", "tanh", "relu", "clip",
-        "rotary",
+        "rotary", "gelu",
         "add", "subtract", "multiply", "maximum",
         "minimum", "where",
         "matmul", "dot", "einsum",

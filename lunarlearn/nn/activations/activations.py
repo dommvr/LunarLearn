@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
+from lunarlearn.core.backend import kernels
 from lunarlearn.core.tensor.ops import _apply_activation_hooks, _suppress_activation_hooks
 
 
@@ -224,6 +225,35 @@ def gelu(x: Tensor, approximate: bool = True, **kwargs) -> Tensor:
         - Sets `Tensor.grad_fn = 'gelu'`.
         - Runs input activation hooks on the final result.
     """
+    if isinstance(x, Tensor) and kernels.usable(x.data, allow_half=True):
+        return ops.dispatch_amp("gelu", _gelu_impl, x, approximate, source=x)
+    return _gelu_composite(x, approximate, **kwargs)
+
+
+def _gelu_impl(x, approximate, *, source):
+    out = Tensor._from_result(kernels.gelu(x.data, approximate))
+    out.is_leaf = False
+    out.grad_fn = "gelu"
+
+    def _backward(grad):
+        # Preserve a float32 parent's gradient instead of rounding it through
+        # the half input cast. The forward output still follows the AMP policy.
+        source._accumulate_grad(kernels.gelu(source.data, approximate, grad))
+
+    def replay(value):
+        from lunarlearn.amp.amp import _suspend_casting
+
+        # Differentiating x**3 twice can send x**2 through a half cast
+        # before multiplication by the saturated tanh derivative (0 * inf).
+        if x.dtype.name == "float16":
+            with _suspend_casting():
+                return _gelu_composite(value.to(dtype="float32"), approximate)
+        return _gelu_composite(value, approximate)
+
+    return ops._record_fusion(out, _backward, replay, source)
+
+
+def _gelu_composite(x, approximate=True, **kwargs):
     xp = backend.xp
     with _suppress_activation_hooks():
         if approximate:

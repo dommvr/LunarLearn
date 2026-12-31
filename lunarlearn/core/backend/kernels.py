@@ -248,3 +248,51 @@ def rotary(x, cosine, sine, inverse=False):
     sign = cosine.dtype.type(-1 if inverse else 1)
     _rotary_kernel()(x[..., ::2], x[..., 1::2], cosine, sine, sign, out[..., ::2], out[..., 1::2])
     return out
+
+
+# GELU = x * CDF(x). Recompute the CDF and its slope in registers during
+# backward, avoiding a saved array and keeping the half-precision cube in float.
+@cache
+def _gelu_kernel(dtype, approximate, backward):
+    import cupy
+    from cupyx.scipy.special import erf
+
+    compute = np.float64 if dtype == np.float64 else np.float32
+    half, one = compute(0.5), compute(1)
+    c, k = compute(math.sqrt(2 / math.pi)), compute(0.044715)
+    three_k = compute(3 * 0.044715)
+    inv_sqrt2 = compute(1 / math.sqrt(2))
+    inv_sqrt_tau = compute(1 / math.sqrt(2 * math.pi))
+
+    @cupy.fuse(kernel_name="lunarlearn_gelu")
+    def apply(values, *args):
+        x = values.astype(compute)
+        if approximate:
+            t = cupy.tanh(c * (x + k * x * x * x))
+            cdf = half * (one + t)
+            if backward:
+                slope = inv_sqrt_tau * (one - t * t) * (one + three_k * x * x)
+        else:
+            cdf = half * (one + erf(x * inv_sqrt2))
+            if backward:
+                slope = inv_sqrt_tau * cupy.exp(-half * x * x)
+        if backward:
+            return (args[0] * (cdf + x * slope)).astype(dtype)
+        return (x * cdf).astype(dtype)
+
+    return apply
+
+
+def gelu(x, approximate, grad=None):
+    """Evaluate GELU or its vector-Jacobian product in a single pass.
+
+    Args:
+        x (cupy.ndarray): Floating input of any shape.
+        approximate (bool): Use tanh instead of the exact Gaussian CDF.
+        grad (cupy.ndarray, optional): Upstream gradient shaped like x.
+
+    Returns:
+        cupy.ndarray: Values or gradients in the shape and dtype of x.
+    """
+    apply = _gelu_kernel(x.dtype, approximate, grad is not None)
+    return apply(x) if grad is None else apply(x, grad)

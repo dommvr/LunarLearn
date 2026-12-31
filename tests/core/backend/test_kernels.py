@@ -8,6 +8,7 @@ import torch
 
 from lunarlearn.amp import amp
 from lunarlearn.core.backend import backend, kernels
+from lunarlearn.nn.activations.activations import gelu
 from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, GroupNorm, InstanceNorm, LayerNorm
 from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
@@ -28,6 +29,8 @@ def _torch_rotary(x):
 
 _FUSIONS = [
     ("rotary", partial(_rotate_pairs, start_pos=7), _torch_rotary, 1),
+    ("gelu", gelu, partial(torch.nn.functional.gelu, approximate="tanh"), 1),
+    ("gelu", partial(gelu, approximate=False), torch.nn.functional.gelu, 1),
 ]
 
 
@@ -65,14 +68,15 @@ def test_fusion_values_and_gradients(lunar, gpu, name, fn, reference, count, pre
             assert out.grad_fn == name
             for result, original, ref in zip(actual, plain, targets, strict=True):
                 assert result.dtype == original.dtype
-                if not half:
-                    assert_close_torch(result, ref)
-                    assert_close_torch(result, original)
-                    continue
                 target = ref.detach().numpy()
                 got, old = gpu.asnumpy(result), gpu.asnumpy(original)
                 np.testing.assert_array_equal(np.isnan(got), np.isnan(target))
                 finite = np.isfinite(target)
+                if not half:
+                    np.testing.assert_array_equal(np.isnan(got), np.isnan(old))
+                    assert_close_torch(got[finite], target[finite])
+                    assert_close_torch(got[finite], old[finite])
+                    continue
                 # Compare L2 errors. Overflow in the unfused half cube may give a NaN.
                 error = np.linalg.norm(got[finite] - target[finite])
                 previous = np.linalg.norm(np.nan_to_num(old[finite] - target[finite], nan=np.inf))
@@ -152,6 +156,20 @@ def test_rotary_cached_positions(lunar, gpu):
     for i in range(7):
         token = _rotate_pairs(x[..., i:i + 1, :], i)
         gpu.testing.assert_array_equal(token.data, full.data[..., i:i + 1, :])
+
+
+@pytest.mark.parametrize("approximate", [True, False])
+def test_gelu_half_second_order_extremes(lunar, gpu, approximate):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    x = lunar.Tensor([-1e4, -300, -40, 40, 300, 1e4], dtype="float16", requires_grad=True)
+    with amp.autocast():
+        y = gelu(x, approximate=approximate)
+    g, = lunar.autograd.grad(y.sum(), x, create_graph=True)
+    h, = lunar.autograd.grad(g.sum(), x)
+    assert_close_torch(g, np.array([0, 0, 0, 1, 1, 1]))
+    assert_close_torch(h, np.zeros(6))
 
 
 @pytest.mark.parametrize("optimizer", [Adam, AdamW])

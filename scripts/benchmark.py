@@ -444,9 +444,9 @@ def _layernorm_case(shape):
     return (x, layer.W, layer.b), lambda: layer(x)
 
 
-def _gelu_case(shape):
+def _gelu_case(shape, approximate=True):
     x = _randn(shape)
-    return (x,), lambda: gelu(x)
+    return (x,), lambda: gelu(x, approximate=approximate)
 
 
 def _rotary_case(shape):
@@ -493,6 +493,7 @@ OPS = {
     },
     "gelu": {
         "full": [("m3_ffn 64x128x512", lambda: _gelu_case((64, 128, 512))),
+                 ("exact 64x128x512", lambda: _gelu_case((64, 128, 512), False)),
                  ("1024x1024", lambda: _gelu_case((1024, 1024)))],
         "quick": [("8x16", lambda: _gelu_case((8, 16)))],
     },
