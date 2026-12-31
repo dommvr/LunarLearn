@@ -62,13 +62,18 @@ class Jacobian(BaseRegularizer):
         num_samples (int, optional): Use only this many random output elements
             per call. Their sum is scaled by D / num_samples, so the expected
             penalty is unchanged. Default None uses all D elements of y_n.
-        combine_mode (str): Base regularizer mode (default: 'override'). This
-            model-level term does not apply local weight penalties.
+        combine_mode (str): How Trainer combines the local weight penalties
+            of layers and parameters: 'override' (default) lets a parameter
+            penalty replace that of its layer, 'additive' sums both. The
+            Jacobian term itself counts once per batch in either mode.
 
     Raises:
         ValueError: If num_samples is not a positive integer.
 
     Notes:
+        - Trainer adds ``layer.regularizer`` and ``param.regularizer`` once per
+          weight next to this term. Direct calls and ``batch_loss`` return only
+          the Jacobian term.
         - The cost is one backward pass with a graph per output element, so
           use num_samples for wide outputs.
         - Each y_n must depend only on x_n. BatchNorm in training mode mixes

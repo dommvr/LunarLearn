@@ -17,6 +17,11 @@ class SharpnessAware(BaseRegularizer):
     penalties. Each microbatch has its own g, independent of accumulated
     gradients and the AMP loss scale. Frozen weights are excluded.
 
+    Trainer also adds ``layer.regularizer`` and ``param.regularizer`` once
+    per weight. They do not enter g. A parameter penalty replaces that of its
+    layer, unless ``combine_mode`` is set to 'additive'. Direct calls and
+    ``batch_loss`` return only the sharpness term.
+
     Args:
         lam (float): Penalty strength (default 1e-4).
         with_layer (bool): Include layer information to skip frozen layers

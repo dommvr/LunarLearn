@@ -37,6 +37,10 @@ class HessianTrace(BaseRegularizer):
         ValueError: If probes is not a positive integer.
 
     Notes:
+        - Trainer adds ``layer.regularizer`` and ``param.regularizer`` once per
+          weight next to this term. A parameter penalty replaces that of its
+          layer, unless ``combine_mode`` is set to 'additive'. Direct calls and
+          ``batch_loss`` return only the trace term.
         - Trainer uses the main predictions of the current forward pass.
           Only a direct call with (model, loss_fn, X, y) repeats the forward
           in master precision, including dropout and BatchNorm updates.

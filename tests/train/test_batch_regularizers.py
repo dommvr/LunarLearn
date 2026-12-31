@@ -285,7 +285,6 @@ _ALONE = {
 }
 
 
-@pytest.mark.xfail(strict=True, reason="K-1035")
 @pytest.mark.parametrize("name", list(_ALONE))
 def test_local_penalties_run_once_and_skip_frozen_layers(lunar, name):
     trainer = _trainer()
@@ -301,10 +300,7 @@ def test_local_penalties_run_once_and_skip_frozen_layers(lunar, name):
         np.testing.assert_array_equal(p.data, value)
 
 
-@pytest.mark.parametrize("name", [
-    "jacobian", "hessian", "sharpness", "own",
-    pytest.param("plain", marks=pytest.mark.xfail(strict=True, reason="K-1035")),
-])
+@pytest.mark.parametrize("name", list(_ALONE))
 def test_layer_maxnorm_projects_once_per_step(lunar, name):
     calls = []
 

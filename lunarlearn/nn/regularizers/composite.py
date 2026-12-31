@@ -11,7 +11,8 @@ class CompositeRegularizer(BaseRegularizer):
     penalties apply, once per parameter. Component modes are ignored.
     InformationBottleneck needs a pair of latent statistics, so it contributes
     once per model, outside the per-weight sum. In Trainer, batch penalties
-    also contribute once, independently of local weight overrides.
+    also contribute once, independently of local weight overrides. Trainer
+    handles a single batch penalty like a sum with one term.
 
     Args:
         regularizers (iterable): Weight penalties, constraints, KL or batch terms.

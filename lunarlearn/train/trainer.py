@@ -9,6 +9,7 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.regularizers.base_regularizer import _check_penalty_roles
+from lunarlearn.nn.regularizers.composite import CompositeRegularizer
 from lunarlearn.train.scheduler_manager import SchedulerManager 
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
@@ -26,6 +27,19 @@ def _batch_loss_fn(loss_fn, preds, y, main_loss):
         return loss_fn(outputs, targets)
 
     return evaluate
+
+
+def _with_local_penalties(reg):
+    """Treat one batch penalty as a sum with one term (K-1035).
+
+    batch_loss of a single penalty returns only its own value, while a sum
+    also visits the weights and adds their layer and parameter penalties.
+    The wrapper lives for one call, so Trainer.regularizer and its saved
+    state remain those of the penalty set by the user.
+    """
+    if isinstance(reg, CompositeRegularizer):
+        return reg
+    return CompositeRegularizer([reg], getattr(reg, "combine_mode", "override"))
 
 
 def _check_input_dtype(X):
@@ -344,6 +358,14 @@ class Trainer:
                 Calling loss_fn(preds, y) reuses the computed main loss.
                 With needs_input_grad=True the forward uses a tracked copy
                 of the floating-point input (B, ...).
+
+        A BaseRegularizer also activates the weight penalties set as
+        layer.regularizer and param.regularizer, once per weight. In the
+        'override' combine_mode a local penalty replaces the global weight
+        penalty, and a parameter penalty replaces that of its layer. In
+        'additive' mode they add up. A batch penalty is not a weight penalty,
+        so local penalties never replace it. This holds for a single batch
+        penalty and for a sum with other terms.
         """
         self.regularizer = reg
 
@@ -364,6 +386,9 @@ class Trainer:
             amp.step_if_ready(self.optimizer, modules)
             if hasattr(self.regularizer, "_project_model"):
                 self.regularizer._project_model(self.model)
+            elif getattr(self.regularizer, "needs_batch", False):
+                # A batch penalty without BaseRegularizer still activates local constraints.
+                _with_local_penalties(self.regularizer)._project_model(self.model)
             self.trained_steps += 1
         self._clear_group(modules)
 
@@ -577,7 +602,7 @@ class Trainer:
                         # Regularization
                         if reg is not None:
                             if getattr(reg, "needs_batch", False):
-                                loss += reg.batch_loss(
+                                loss += _with_local_penalties(reg).batch_loss(
                                     self.model, X, y, preds, _batch_loss_fn(self.loss_fn, preds, y, main_loss)
                                 )
                             else:

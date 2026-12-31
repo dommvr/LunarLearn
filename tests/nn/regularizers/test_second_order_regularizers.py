@@ -953,7 +953,6 @@ def _check_local_penalties(name, mode, accumulation, **tol):
         assert_close_torch(p.data, expected, **tol)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1035")
 @pytest.mark.parametrize("accumulation", [1, 2])
 @pytest.mark.parametrize("mode", ["override", "additive"])
 @pytest.mark.parametrize("name", list(_BATCH_PENALTIES))
@@ -961,7 +960,6 @@ def test_local_penalties_next_to_one_batch_penalty(lunar, name, mode, accumulati
     _check_local_penalties(name, mode, accumulation, rtol=1e-10, atol=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1035")
 @pytest.mark.gpu
 def test_local_penalties_next_to_one_batch_penalty_amp(lunar, gpu):
     lunar.use_gpu(warmup=False)
