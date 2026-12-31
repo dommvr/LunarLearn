@@ -45,13 +45,18 @@ def _read_scalars(values):
     return result
 
 
+def _finite_flags(gradients):
+    """Reduce each gradient on its own device before copying any results."""
+    return [backend.get_array_module(g).isfinite(g).all() for g in gradients]
+
+
 def _all_finite(gradients):
     """Return whether all arrays are free of NaN and infinity, with one read per device.
 
     A sum can overflow even when every individual gradient is finite, so the
     elements are tested before the reduction.
     """
-    return all(_read_scalars([backend.get_array_module(g).isfinite(g).all() for g in gradients]))
+    return all(_read_scalars(_finite_flags(gradients)))
 
 
 class BaseLossScaler:
@@ -85,7 +90,7 @@ class BaseLossScaler:
             "extra": {
                 k: serialize_value(v)
                 for k, v in self.__dict__.items()
-                if k not in init_params and k not in ("layers", "_found_inf")
+                if k not in init_params and k not in ("layers", "_found_inf", "_penalty_finite", "_penalty_overflow")
             }
         }
 
@@ -206,6 +211,10 @@ class DynamicLossScaler(BaseLossScaler):
         self.good_steps = 0
         # None means no model has been checked since the last update.
         self._found_inf: bool | None = None
+        # A penalty has no model identity. Its overflow blocks all pending
+        # steps, whereas a bad weight gradient only blocks its own model.
+        self._penalty_finite = {}
+        self._penalty_overflow = False
 
     def state_dict(self):
         """Return a snapshot of the scale, growth progress and scaling policy.
@@ -237,6 +246,42 @@ class DynamicLossScaler(BaseLossScaler):
         for key, value in values.items():
             setattr(self, key, value)
         self._found_inf = None
+        self._penalty_finite.clear()
+        self._penalty_overflow = False
+
+    def _record_penalty(self, grad):
+        """Accumulate one 0-D flag per device without synchronizing with the host."""
+        device = backend.device_of(grad)
+        xp = backend.get_array_module(grad)
+        finite = xp.isfinite(grad).all()
+        if device in self._penalty_finite:
+            self._penalty_finite[device] &= finite
+        else:
+            self._penalty_finite[device] = xp.asarray(finite)
+
+    def _check_finite(self, gradients=()):
+        """Read pending penalty flags together with the current model's checks."""
+        if self._penalty_overflow:
+            return False
+        count = len(self._penalty_finite)
+        checks = [*self._penalty_finite.values(), *_finite_flags(gradients)]
+        if not checks:
+            return True
+        values = _read_scalars(checks)
+        self._penalty_finite.clear()
+        self._penalty_overflow = not all(values[:count])
+        return all(values)
+
+    def check_if_safe(self, model) -> bool:
+        """Check the model's trainable gradients and any shared penalty gradients.
+
+        Args:
+            model (Module): Model whose parameters hold the scaled gradients.
+
+        Returns:
+            bool: True if both checks pass. A failed penalty check persists until update().
+        """
+        return self._check_finite(self._iter_grads(model))
 
     def unscale_grads(self, model) -> bool:
         """Unscale this model and record its finiteness for the next `update()`.
@@ -245,7 +290,7 @@ class DynamicLossScaler(BaseLossScaler):
             model (Module): Model with gradients of the scaled loss.
 
         Returns:
-            bool: True if all unfrozen gradients are finite. Otherwise skip
+            bool: True if all unfrozen and shared penalty gradients are finite. Otherwise skip
                 the optimizer step and leave all gradients unchanged.
         """
         ready = super().unscale_grads(model)
@@ -255,10 +300,13 @@ class DynamicLossScaler(BaseLossScaler):
     def update(self):
         """Apply one backoff or count one finite step across all checked models.
 
-        Without an `unscale_grads` call since the last update, do nothing.
+        A non-finite penalty gradient triggers backoff even without a model
+        check. Otherwise, without an `unscale_grads` call, do nothing.
         """
-        found_inf = self._found_inf
+        found_inf = self._found_inf if self._check_finite() else True
         self._found_inf = None
+        self._penalty_finite.clear()
+        self._penalty_overflow = False
         if found_inf is None:
             return
         if found_inf:

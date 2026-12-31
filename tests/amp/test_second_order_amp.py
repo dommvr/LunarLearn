@@ -11,6 +11,7 @@ from lunarlearn.core.backend import backend
 from lunarlearn.nn import Sequential
 from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.optim.optimizers import SGD
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 # float16 has a unit roundoff of 2**-11 = 4.9e-4. The values below are of order one, so atol
@@ -157,3 +158,136 @@ def test_unscale_divides_in_master_precision(lunar, state, source):
     np.testing.assert_array_equal(g.data, np.array([2. ** -14, 3.], dtype=source))
     # The factor 1/S is a part of the graph.
     np.testing.assert_array_equal(autograd.grad((out * 2.0 ** 16).sum(), g)[0].data, [1., 1.])
+
+
+@pytest.mark.gpu
+def test_overflow_with_finite_bias_gradient(gpu_amp):
+    backend.set_scaling_factor(65536)
+    layer = Dense(1)
+    layer.initialize((1,))
+    layer.W.data[...] = 4
+    layer.W.frozen = True
+    layer.b.data[...] = 0
+    optimizer = SGD(0.1)
+    # S*W/2 overflows half precision, but S/2 for the bias is finite.
+    # A smaller W on the next step makes the penalty finite as well.
+    for weight, scale, expected in ((4, 65536, 0.), (1, 32768, -0.05)):
+        layer.W.data[...] = weight
+        layer.zero_grad()
+        x = Tensor([[0.1]], requires_grad=True)
+        with amp.autocast():
+            loss = layer(ops.tanh(x)).sum() / 2
+        g, = autograd.grad(amp.scale_loss(loss), x, create_graph=True)
+        penalty = (amp.unscale(g) ** 2).mean()
+        assert bool(gpu_amp.isfinite(penalty.data)) == (weight == 1)
+        amp.scale_loss(loss + penalty).backward()
+        assert layer.W.grad is None
+        assert layer.b.grad.item() == scale / 2
+        amp.step_if_ready(optimizer, layer)
+        amp.update_scale()
+        assert layer.b.data.item() == pytest.approx(expected)
+        assert amp.STATE.scaler.scale == 32768
+
+
+@pytest.fixture
+def scaled(state, lunar, ops_backend):
+    # Exercise the post-forward scaler logic on CPU as well as on CUDA.
+    lunar.set_scaling_factor(16)
+    state.active = True
+    return state.scaler
+
+
+def _scaled_model(factor):
+    layer = Dense(1)
+    layer.initialize((1,))
+    layer.b.data[...] = 0
+    amp.scale_loss((layer.b.master * factor).sum()).backward()
+    return layer
+
+
+@pytest.mark.parametrize("before", ["neither", "unscale", "step"])
+def test_penalty_blocks_only_pending_models(scaled, before):
+    first, second = _scaled_model(2.), _scaled_model(3.)
+    optimizer = SGD(0.1)
+    if before == "unscale":
+        assert amp.unscale_grads(first)
+    elif before == "step":
+        amp.step_if_ready(optimizer, first)
+    amp.unscale(Tensor([np.inf]))
+    if before != "step":
+        amp.step_if_ready(optimizer, first)
+    assert not amp.unscale_grads(second)
+    assert second.b.grad.item() == 48
+    amp.step_if_ready(optimizer, second)
+    amp.update_scale()
+    assert first.b.data.item() == pytest.approx(-0.2 if before == "step" else 0.)
+    assert second.b.data.item() == 0.
+    assert scaled.scale == 8
+
+
+def test_nonfinite_parameter_is_local_to_one_model(scaled):
+    first, second = _scaled_model(np.inf), _scaled_model(3.)
+    amp.unscale(Tensor([1.]))
+    assert not amp.unscale_grads(first)
+    assert amp.unscale_grads(second)
+    assert second.b.grad.item() == 3.
+    amp.update_scale()
+    assert scaled.scale == 8
+
+
+@pytest.mark.parametrize("bad", [np.nan, -np.inf])
+def test_penalty_overflow_survives_accumulation(scaled, bad):
+    model = _scaled_model(1.)
+    for value in (1., bad, 2.):
+        amp.unscale(Tensor([value]))
+        amp.scale_loss(model.b.master.sum()).backward()
+    assert not amp.unscale_grads(model)
+    assert model.b.grad.item() == 64
+    amp.update_scale()
+    assert scaled.scale == 8
+    model.zero_grad()
+    amp.scale_loss(model.b.master.sum()).backward()
+    assert amp.unscale_grads(model)
+    assert model.b.grad.item() == 1.
+    amp.update_scale()
+    assert (scaled.scale, scaled.good_steps) == (8, 1)
+
+
+def test_update_and_restore_clear_pending_penalty(scaled):
+    snapshot = scaled.state_dict()
+    config = scaled.get_config()
+    for restore in (True, False):
+        amp.scale_loss(Tensor([1.]))
+        amp.unscale(Tensor([np.inf]))
+        amp.unscale(Tensor([np.nan]))
+        assert scaled.state_dict() == snapshot
+        assert scaled.get_config() == config
+        if restore:
+            scaled.load_state_dict(snapshot)
+        amp.update_scale()  # No unscale_grads or step_if_ready.
+        assert (scaled.scale, scaled.good_steps) == (16 if restore else 8, 0)
+
+
+@pytest.mark.gpu
+def test_unscale_defers_and_combines_host_reads(gpu_amp, monkeypatch):
+    amp.STATE.active = True
+    backend.set_scaling_factor(16)
+    model = _scaled_model(3.)
+    grad = Tensor([32.])
+    reads = []
+    get = gpu_amp.ndarray.get
+
+    def counted(array, *args, **kwargs):
+        reads.append(array.shape)
+        return get(array, *args, **kwargs)
+
+    monkeypatch.setattr(gpu_amp.ndarray, "get", counted)
+    for _ in range(3):
+        value = amp.unscale(grad)
+    assert reads == []
+    assert amp.unscale_grads(model)
+    amp.step_if_ready(SGD(0.1), model)
+    amp.update_scale()
+    assert reads == [(2,)]  # One scalar for the bias and one for all three calls.
+    assert value.data.item() == 2.
+    assert model.b.data.item() == pytest.approx(-0.3)
