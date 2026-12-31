@@ -1,3 +1,4 @@
+import weakref
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import cache, partialmethod
@@ -364,11 +365,49 @@ def _checkpoint_forward(scope, fn, args, kwargs, penalty_layers):
     return out, inputs, penalties, dependencies
 
 
+@dataclass(eq=False)
+class _Replay:
+    """Recomputed outputs shared by the live derivatives of one segment."""
+
+    outputs: tuple
+
+    def seeds(self, grad):
+        if len(self.outputs) == 1:
+            return [(self.outputs[0], grad)]
+        return [(self.outputs[i], g) for i, g in grad]
+
+
 class _CheckpointSegment(Tensor):
-    """Run the array VJP with the same input filter as the differentiable VJP."""
+    """Expose a live replay to the outer pass so each hook sees the full sum."""
+
+    def _live_replay(self):
+        return self._replay_ref() if self._replay_ref else None
+
+    @property
+    def _prev(self):
+        # With a live derivative, a path through y and a path through dy/dx
+        # must reach the very same intermediates in one topological order.
+        replay = self._live_replay()
+        return replay.outputs if replay is not None else self._boundary
+
+    @_prev.setter
+    def _prev(self, parents):
+        self._boundary = parents
+        self._replay_ref = None
 
     def _parent_grads(self, grad, needed=None):
-        return self._backward(grad, needed)
+        replay = self._live_replay()
+        return replay.seeds(grad) if replay is not None else self._backward(grad, needed)
+
+    def _parent_grad_tensors(self, grad, needed, replays):
+        replay = self._live_replay()
+        if replay is None:
+            contributions, replay = self._backward(grad, needed, replays)
+            self._replay_ref = weakref.ref(replay)
+        else:
+            contributions = replay.seeds(grad)
+        replays.setdefault(self, set()).add(replay)
+        return contributions
 
 
 class _CheckpointOutput(Tensor):
@@ -382,6 +421,11 @@ class _CheckpointOutput(Tensor):
         self._index = index
         self._dependencies = dependencies
 
+    def _gradient_inputs(self):
+        segment, = self._prev
+        replay = segment._live_replay()
+        return (replay.outputs[self._index],) if replay is not None else self._dependencies
+
     def _unlink(self):
         self._dependencies = ()
         super()._unlink()
@@ -393,7 +437,7 @@ class _CheckpointOutput(Tensor):
         # This keeps the gradients local to one backward, even with retain_graph.
         return [(self._prev[0], [(self._index, grad)])]
 
-    def _parent_grad_tensors(self, grad, needed):
+    def _parent_grad_tensors(self, grad, needed, replays):
         # The engine skips a parent that is not needed, so it can ignore the filter here.
         return self._parent_grads(grad)
 
@@ -471,6 +515,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     a gradient penalty. Its rules read the recomputed intermediates, so these stay in memory
     until the backward pass of that gradient or until it is dropped. Such a pass therefore
     saves no memory over an ordinary call and still pays for the second forward.
+    Live derivatives share this replay. A later pass adds contributions through
+    the output and through its derivatives before running each gradient hook.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
@@ -559,7 +605,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     segment.grad_fn = "checkpoint"
     output_shape = out_cp.shape
 
-    def _replay(grad_out, needed=None, create_graph=False):
+    def _replay(grad_out, needed=None, replays=None):
+        create_graph = replays is not None
         scope = _CheckpointScope(recomputing=True)
         keep_graph = False
         try:
@@ -580,30 +627,28 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                 boundary = {t for t in inputs if t.requires_grad}
                 if set(re_inputs) != boundary:
                     raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
-                options = {"create_graph": create_graph}
+                options = {"create_graph": create_graph, "replays": replays}
                 if needed is not None:
                     # Follow only the paths to the requested inputs. An operation without
                     # a differentiable rule outside these paths is then no error.
                     options.update(inputs=boundary & needed, allow_unused=True)
+                outputs = (re_out, *(value for _, value in replay))
                 if penalty_layers:
-                    outputs = [re_out, *(value for _, value in replay)]
                     contributions = _checkpoint_gradients(outputs, grad_out, boundary, **options)
                 elif re_out.requires_grad:
                     contributions = re_out._backpropagate(grad_out, stop_at=boundary, **options)
                 else:
                     contributions = {}
                 keep_graph = create_graph
+                if create_graph:
+                    return contributions.items(), _Replay(outputs)
                 return contributions.items()
         finally:
-            # Another pass recomputes the segment, so this graph is never reused, also if fn
-            # raised halfway. The outer backward() releases only its own graph, which ends
-            # at the boundary. A differentiable gradient is computed from these intermediates,
-            # so their graph lives until the backward pass of that gradient.
+            # Ordinary and failed passes release even side results retained by fn.
             if not keep_graph:
                 scope.release_graph()
 
     segment._backward = _replay
-    segment._tensor_rules = lambda grad, out, needed: _replay(grad, needed, create_graph=True)
     segment._prev = inputs
     return out_cp
 

@@ -155,6 +155,17 @@ def _gradient_mode():
         yield
 
 
+def _keep_replays(grad, replays):
+    """Let the derivative own the replay graphs that its next pass may revisit."""
+    if not replays or not grad.requires_grad:
+        return grad
+    # A rule may return the seed or a forward tensor itself. Only a fresh
+    # identity node can own the replays without creating a reference cycle.
+    result = grad.clone()
+    result._replays = tuple(replays)
+    return result
+
+
 def _retain_graph(retain_graph, create_graph):
     if retain_graph is None:
         return create_graph
@@ -227,6 +238,7 @@ class Tensor(Stateful):
     # ======================================================
     _tensor_rules = None
     _dependencies = None
+    _replays = ()
     grad_tensor = None
 
     def __init__(self, data, requires_grad=False, dtype=None, device=None):
@@ -984,7 +996,7 @@ class Tensor(Stateful):
             for p, saved_grad in zip(parents, saved, strict=True):
                 p.grad = saved_grad
 
-    def _parent_grad_tensors(self, grad, needed):
+    def _parent_grad_tensors(self, grad, needed, replays):
         """Apply differentiable chain rules only on paths to the requested inputs."""
         if not self._prev:
             return ()
@@ -1104,16 +1116,19 @@ class Tensor(Stateful):
         """Drop the parents and the backward rule of this tensor."""
         self._prev = ()
         self._tensor_rules = None
+        if self._replays:
+            self._replays = ()
         self._backward = _no_backward
         # Without its parents the tensor would look like the start of a graph,
         # and another pass would silently stop here.
         self._graph_released = True
 
-    def _backpropagate(self, grad, stop_at=(), inputs=None, allow_unused=False, create_graph=False):
+    def _backpropagate(self, grad, stop_at=(), inputs=None, allow_unused=False, create_graph=False, replays=None):
         """Propagate gradients and return contributions at the given graph boundary.
 
         Without stop_at but with inputs, return the total gradients of the inputs instead.
         With both, inputs only select the paths and stop_at names the boundary.
+        Nested passes share replays so their boundary gradients keep the same nodes.
         """
         order = self._topological_order(grad_only=True, stop_at=stop_at)
         # A released node can hide a path to an input, even with allow_unused.
@@ -1153,6 +1168,8 @@ class Tensor(Stateful):
         # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
         # which were already propagated.
         pass_grads = {self: grad if create_graph else grad.astype(self.dtype, copy=False)}
+        if create_graph and replays is None:
+            replays = {}
 
         for t in reversed(order):
             if t in stop_at:
@@ -1180,14 +1197,15 @@ class Tensor(Stateful):
 
             if inputs is not None:
                 if t in inputs:
-                    results[t] = grad
+                    results[t] = _keep_replays(grad, replays.get(t)) if create_graph else grad
                     if not any(p in needed for p in t._gradient_inputs()):
                         continue
             elif t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one
                 xp = backend.get_array_module(t.data)
                 if create_graph:
-                    t.grad_tensor = grad if t.grad_tensor is None else t.grad_tensor + grad
+                    stored = _keep_replays(grad, replays.get(t)) if not stop_at else grad
+                    t.grad_tensor = stored if t.grad_tensor is None else t.grad_tensor + stored
                     array = grad.data
                 else:
                     if t.grad_tensor is not None:
@@ -1195,11 +1213,22 @@ class Tensor(Stateful):
                     array = grad
                 t.grad = xp.array(array if t.grad is None else t.grad + array)
 
-            parents = t._parent_grad_tensors(grad, needed) if create_graph else t._parent_grads(grad, needed)
+            if create_graph:
+                parents = t._parent_grad_tensors(grad, needed, replays)
+                # Pass ownership along the same paths as the contributions.
+                # A higher derivative may outlive the one being differentiated.
+                if t._replays:
+                    replays.setdefault(t, set()).update(t._replays)
+                owners = replays.pop(t, None)
+            else:
+                parents = t._parent_grads(grad, needed)
+                owners = None
             for p, contribution in parents:
                 if needed is not None and p not in needed:
                     continue
                 pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution
+                if owners:
+                    replays.setdefault(p, set()).update(owners)
 
         return pass_grads if inputs is None or stop_at else results
 

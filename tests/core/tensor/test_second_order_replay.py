@@ -3,13 +3,15 @@
 import weakref
 
 import pytest
+import torch
+from torch.utils.checkpoint import checkpoint as torch_checkpoint
 
 from lunarlearn.core.tensor import checkpoint
 from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.regularizers import Activity
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.tensor.test_graph_release import without_gc as without_gc
-from tests.helpers import assert_close_torch
+from tests.helpers import assert_close_torch, to_torch
 
 
 def test_failed_differentiable_replay_releases_intermediates(lunar, ops_backend, without_gc):
@@ -122,3 +124,139 @@ def test_skip_unrequested_branch_hook(lunar, ops_backend, nested, create_graph):
         return dx
 
     assert_close_torch(run(checkpoint), run(lambda fn, v: fn(v)).data)
+
+
+@pytest.mark.parametrize("kind", ["single", "two", "nested", "activity", "dropout"])
+def test_shared_replay_before_nonlinear_hook(lunar, ops_backend, kind):
+    """All paths meet at h before g -> g**2, even across two live derivatives."""
+    data = [[1.]] if kind != "dropout" else [[0.5]] * 16
+    mask = None
+
+    def run(wrapped, reference=False):
+        nonlocal mask
+        x = torch.tensor(data, dtype=torch.float64, requires_grad=True) if reference else lunar.Tensor(
+            data, requires_grad=True)
+        grad = torch.autograd.grad if reference else lunar.autograd.grad
+        calls = []
+
+        def hook(g):
+            if reference:
+                calls.append(g.detach().clone())
+            else:
+                calls.append(g.numpy() if isinstance(g, lunar.Tensor) else ops_backend.to_device(g, "cpu"))
+            return g * g
+
+        def inner(v):
+            h = v * v
+            if reference:
+                h.register_hook(hook)
+            else:
+                h.register_grad_hook(hook)
+            return h * h
+
+        def call(fn, v):
+            if reference:
+                return torch_checkpoint(fn, v, use_reentrant=False)
+            return checkpoint(fn, v) if wrapped else fn(v)
+
+        if kind == "activity" and not reference:
+            layer = Dense(1, bias=False)
+            layer.initialize((1,))
+            layer.W.data[...] = 1
+            layer.activity_regularizer = Activity(0.5, mode="l2")
+
+        def segment(v):
+            nonlocal mask
+            y = call(inner, v) if kind == "nested" else inner(v)
+            if kind == "activity" and not reference:
+                return layer(y)
+            if kind == "dropout":
+                if reference:
+                    return y * mask
+                out = lunar.ops.dropout(y, 0.5, training=True)
+                if mask is None:
+                    # Use the same Bernoulli draws on the independent torch graph.
+                    mask = to_torch(out) / to_torch(y)
+                return out
+            return y
+
+        y = call(segment, x)
+        loss = (y * y).sum()
+        if kind == "activity":
+            loss = loss + (loss / 2 if reference else layer.pop_activity_penalties()[0])
+        first, = grad(loss, x, create_graph=True)
+        if kind == "two":
+            first = first + grad(y.sum(), x, create_graph=True)[0]
+        ordinary, = grad(first.sum(), x, retain_graph=True)
+        second, = grad(first.sum(), x, create_graph=True)
+        third, = grad(second.sum(), x)
+        assert len(calls) == (5 if kind == "two" else 4)
+        return first, ordinary, second, third, *calls
+
+    lunar.set_seed(42)
+    direct = run(False)
+    lunar.set_seed(42)
+    actual = run(True)
+    expected = run(True, reference=True)
+    for result, plain, ref in zip(actual, direct, expected, strict=True):
+        assert_close_torch(result, ref)
+        assert_close_torch(result, plain)
+
+
+@pytest.mark.parametrize("finish", ["drop", "backward"])
+def test_shared_replay_lifetime(lunar, ops_backend, without_gc, finish):
+    hidden = []
+
+    def segment(v):
+        h = v * v
+        hidden.append(weakref.ref(h))
+        h.register_grad_hook(lambda g: g * g)
+        return h * h
+
+    x = lunar.Tensor([1.], requires_grad=True)
+    y = checkpoint(segment, x)
+    first, = lunar.autograd.grad(y * y, x, create_graph=True)
+    other, = lunar.autograd.grad(y, x, create_graph=True)
+    assert len(hidden) == 2 and hidden[-1]() is not None
+    del other
+    assert hidden[-1]() is not None
+    if finish == "backward":
+        first.backward()
+        assert_close_torch(x.grad, [73760.])
+    else:
+        del first
+    assert all(ref() is None for ref in hidden)
+    if finish == "drop":
+        again, = lunar.autograd.grad(y * y, x, create_graph=True)
+        assert len(hidden) == 3
+        assert_close_torch(again, [32.])
+        assert_close_torch(lunar.autograd.grad(again, x)[0], [73760.])
+
+
+def test_freeze_between_shared_passes(lunar, ops_backend):
+    x = lunar.Tensor([2.], requires_grad=True)
+    w = lunar.Tensor([3.], requires_grad=True)
+    y = checkpoint(lambda v: v * v * w, x)
+    dx, = lunar.autograd.grad(y, x, create_graph=True)
+    w.requires_grad = False
+    (dx + y).backward()
+    assert_close_torch(x.grad, [18.])
+    assert w.grad is None
+
+
+def test_unrelated_derivative_does_not_keep_replay(lunar, ops_backend, without_gc):
+    hidden = []
+
+    def segment(v):
+        h = v * v
+        hidden.append(weakref.ref(h))
+        return h * h
+
+    x = lunar.Tensor([1.], requires_grad=True)
+    u = lunar.Tensor([2.], requires_grad=True)
+    y = checkpoint(segment, x)
+    du, dx = lunar.autograd.grad((u * u, y), (u, x), create_graph=True)
+    assert hidden[-1]() is not None
+    del dx
+    assert all(ref() is None for ref in hidden)
+    assert_close_torch(du, [4.])
