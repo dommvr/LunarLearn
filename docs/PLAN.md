@@ -580,7 +580,8 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). Sesja 3 zaczyna się od K-1017 i K-1018 (krok 8a, D-276). Sesja 3a naprawia błędy z przeglądu sesji 3 (kroki 12a–12c, D-281), a sesja 3b po przeglądzie sesji 3a (krok 12d, D-282). Sesja 4 zaczyna się od K-1027 (krok 12e, D-283). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016, K-1021–K-1027 (Z-318, Z-319, Z-320, Z-321) | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F8.11a | T+N | Warunkowe, krótkie: część F8.11 odłożona z powodu zmiany `requires_grad` przy żywej pochodnej z `checkpoint` (D-284). Po F8.10, sesji 4 | przebieg bez `checkpoint`, torch | K-1027, K-014, K-644 (część odłożona) | Codex · high |
+| F8.11a | T+N | **Niepotrzebne, F8.11 niczego nie odłożyło.** Warunkowe, krótkie: część F8.11 odłożona z powodu zmiany `requires_grad` przy żywej pochodnej z `checkpoint` (D-284). Po F8.10, sesji 4 | przebieg bez `checkpoint`, torch | K-1027, K-014, K-644 (część odłożona) | Codex · high |
+| F8.11b | T+N | `Trainer` podaje partię karom, które jej wymagają (`Jacobian`, `HessianTrace`), bez hooków. `SharpnessAware` z gradientem po wagach (D-286) | pętla torch z `create_graph=True`, M1–M3 bitowo bez zmian | Z-322, Z-323, K-1032 | Codex · high, C: Claude Code · high |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
 | F8.12a | T+N | Warunkowe, krótkie: część F8.12 odłożona z powodu zmiany `requires_grad` przy żywej pochodnej z `checkpoint` (D-284). Po F8.10, sesji 4 | przebieg bez `checkpoint`, pętla torch | K-1027, K-894 (część odłożona) | Codex · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -589,7 +590,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
-F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.11 niczego nie odłożyło, więc F8.11a nie ma. F8.11 → F8.11b, przed F8.15, w dowolnej kolejności wobec F8.12 (D-286). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
 Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
@@ -733,6 +734,8 @@ K-1010: kara zwrócona przez `ActivationHook` jako liczba działa w segmencie ja
 - *Gotowe, gdy:* gradient gradientu (iloczyn Hessianu z wektorem, gradient normy gradientu) zgadza się z `torch.autograd.grad(create_graph=True)` i różnicami skończonymi w float64 dla operacji z zakresu, na CPU i `gpu`, a M1–M3 są bitowo bez zmian i nie wolniejsze (`scripts/compare.py`).
 
 **F8.11 — odmrożenie regularyzatorów** po F8.10: `Jacobian`, `HessianTrace` i `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161). Wyrocznia: `torch.autograd.functional.jacobian` i `hvp`, a estymator Hutchinsona przy stałym ziarnie wobec dokładnego śladu na małym modelu. Bez zmian `requires_grad` przy żywej pochodnej z `checkpoint`, taka część idzie do F8.11a (D-284).
+
+**F8.11b — `Trainer` przekazuje partię karze, `SharpnessAware`** (Z-322, Z-323, K-1032, D-286). Dziś `Trainer` woła tylko `regularizer(model)`, więc `Jacobian` i `HessianTrace` wymagają hooka `on_batch_start`, para `last_input` i `last_output` trafia do stanu modelu, a opakowanej kary nie da się zapisać z `Trainer`. `SharpnessAware` w `Trainer` nie zmienia wag, bo kara powstaje przed `backward`, gdy gradientów jeszcze nie ma. Po zadaniu te trzy kary działają przez samo `trainer.regularization(...)`, także w sumie z karami wag. Wyrocznia: pętla torch z `create_graph=True`. Trening bez nich bitowo bez zmian.
 
 **F8.12 — kary WGAN-GP i R1** w `nn/gans/utils.py` (K-894) po F8.10. Dziś przy włączonym gradiencie zgłaszają `NotImplementedError` (D-204). Wyrocznia: pętla torch z `create_graph=True` i trening GAN z karą na mieszaninie gaussów. Z AMP norma gradientu wejścia jest liczona po odskalowaniu (K-255, F7.13N). Bez zmian `requires_grad` przy żywej pochodnej z `checkpoint`, taka część idzie do F8.12a (D-284).
 
@@ -1640,6 +1643,8 @@ Oprócz punktów szablonu sprawdź:
 
 #### F8.11a — regularyzatory: część odłożona z F8.11 (T+N, warunkowe)
 
+**Niepotrzebne: F8.11 niczego nie odłożyło (2026-12-31).** Prompt zostaje tylko do wglądu.
+
 **Tylko jeśli F8.11 coś odłożyło (D-284).** Po F8.10 E, sesji 4 (krok 12e, K-1027). W przeciwnym razie zadania nie ma.
 
 **Agent · effort:** Codex · high
@@ -1652,6 +1657,44 @@ Zakres: wyłącznie części odłożone z F8.11, w plikach z zakresu F8.11. Nie 
 COMMIT 1 — testy: odłożone scenariusze ze zmianą `requires_grad` lub `frozen` przy żywej pochodnej z `checkpoint`, wobec torch bez segmentu i przebiegu bez `checkpoint` (CPU float64, `gpu` float32).
 COMMIT 2 — naprawa: usuń tymczasowy błąd i dokończ odłożoną część. Zamknij K, które F8.11 zostawiło otwarte.
 Kontrola czułości: gradient odmrożonych wag pominięty, stan `requires_grad` nieprzywrócony.
+```
+
+#### F8.11b — `Trainer` przekazuje partię karze, `SharpnessAware` (T+N)
+
+Osobne zadanie przed F8.15, bo punkt kontrolny (typ R) nie zmienia kodu. Nie zależy od F8.12 ani od sesji 4 F8.10.
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.11b (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.11b w §4 oraz w docs/STATUS.md Z-322, Z-323, K-1027, K-1029, K-1032, D-127, D-284, D-285, D-286 i sekcję „F8.11”.
+Zakres testów: tests/nn/regularizers/ i tests/train/. Zakres naprawy: lunarlearn/train/trainer.py oraz w lunarlearn/nn/regularizers/ pliki base_regularizer.py, composite.py, jacobian.py, hessian_trace.py i sharpness_aware.py.
+Każdy numer Z to osobna para commitów (testy, potem naprawa), w kolejności Z-322, Z-323.
+Ograniczenie (K-1027, D-284): nie zmieniaj `requires_grad` ani `frozen` istniejącego tensora, dopóki żyje pochodna z `checkpoint`. Śledzone wejście dla `Jacobian` to nowa kopia X zrobiona przed forwardem, a tensor z loadera zostaje bez zmian.
+
+- Z-322: `trainer.regularization(Jacobian(...))` i `trainer.regularization(HessianTrace(...))` działają bez hooków i bez `last_input` oraz `last_output` w modelu. Kara deklaruje, że potrzebuje partii, i dopiero wtedy `Trainer` podaje jej (X, y, preds, loss_fn). Wszystkie inne kary i własne funkcje dalej dostają samo `regularizer(model)`.
+  `Jacobian` korzysta z grafu tego samego forwardu, bez drugiego przebiegu. Suma, np. `L2() + Jacobian()`, liczy w `Trainer` oba składniki. Bezpośrednie wywołania `Jacobian()(model)` i `HessianTrace()(model, loss_fn, X, y)` oraz hooki z dzisiejszych docstringów działają jak dotąd. Kara w miejscu, w którym nie dostanie partii (np. `layer.regularizer`), nadal zgłasza czytelny błąd, nigdy ciche zero (K-1029).
+- Z-323 i K-1032: `SharpnessAware(detach=False)` w `Trainer` liczy lam·||g||² z gradientu g = dL/dθ bieżącej partii i ma gradient 2·lam·H·g po wagach. Zamrożone wagi są pominięte. Dla `detach=True` ustal w testach i opisz w docstringu, co kara daje: wartość bez gradientu, policzona z tej samej partii. Bezpośrednie `SharpnessAware()(model)` z zapisanych gradientów zostaje, bo sprawdza je `test_sharpness_value`.
+
+COMMIT testów Z-322: wagi po kilku krokach SGD wobec pętli torch (MLP i splot, CPU float64, AMP na `gpu`), akumulacja, suma kar z L2, kara aktywacji w tym samym modelu liczona raz, `CheckpointBlock` w modelu, `deep_supervision`, zapis i wczytanie `Trainer` w środku treningu, stan modelu bez dodatkowych tablic, X z loadera bez zmienionego `requires_grad`, czytelny błąd `Jacobian` dla wejścia całkowitoliczbowego.
+COMMIT testów Z-323: wartość i gradient wobec `torch.autograd.grad(create_graph=True)`, `Trainer` wobec pętli torch, także z akumulacją i AMP.
+Podpis, którym `Trainer` podaje partię, zapisz w STATUS.md jako D, a przykłady w docstringach `Jacobian` i `HessianTrace` skróć do wersji bez hooków. Bez zmiany podpisów konstruktorów.
+Trening bez takiej kary, w tym M1–M3 na CPU, zostaje bitowo bez zmian i bez dodatkowych kopii. Czas M1–M3 zmierz przez `scripts/compare.py`. Przed każdym commitem z kodem w `Trainer`: `python scripts/check.py full`.
+Kontrola czułości: kara dostaje partię z poprzedniego kroku, `Jacobian` względem nieśledzonego X, drugi składnik sumy pominięty, kara dodana dwa razy przy akumulacji, gradient g odłączony przy `detach=False`, zamrożona waga w ||g||².
+```
+
+##### F8.11b-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.11b na gałęzi rework: `Trainer` przekazuje partię karze, `SharpnessAware`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.11b w §4 i prompt F8.11b.
+Zakres: commity z `git log --oneline --grep="^F8.11b:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każda kara z `nn/regularizers/` jako globalna, w sumie i na warstwie: działa w `Trainer` albo daje czytelny błąd, nigdy ciche zero.
+2. `Trainer` bez kary i ze zwykłą karą wag: bitowo jak przed zadaniem, także wznowienie ze stanu.
+3. Pamięć: partia, wyjście i graf znikają po kroku bez `gc`, także po wyjątku w środku partii.
 ```
 
 #### F8.12 — kary WGAN-GP i R1 (T+N)
@@ -1768,7 +1811,7 @@ Po pomiarze napisz właścicielowi krótko, że pomiar CPU się skończył i mo�
 
 Dodatkowo:
 - sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
-- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002, K-1009, K-1010 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
+- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002, K-1009, K-1010, K-1032 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
 - lokalnie na GTX 1060: znajdź przyczynę K-1012 (M3 po M2 w jednym procesie `benchmark.py` ok. 3× wolniejszy, z kernelami i bez) i sprawdź, czy występuje też na RTX 4090. Poprawkę skryptu zaproponuj jako osobne S;
 - DDPM (K-999, Z-302), skryptem poza repo: trening z `test_eight_gaussians` na ziarnach 2026–2030, 42, 7 i 123, potem dla każdego modelu energia EMA i bieżących wag na co najmniej 8 wspólnych próbach szumu. Podaj rozrzut różnicy i zaproponuj właścicielowi, czy warunek `averaged <= current` zostaje. Testu nie zmieniaj;
@@ -2036,3 +2079,4 @@ Commit: "W{n}: ...".
 | 2026-12-31 | F8.10-C sesji 3a: Z-320. Nowa sesja 3b planu F8.10 (krok 12d, K-1025, K-1026), bez poda, przed F8.11 i F8.12. Prompty F8.10-E i F8.10-C obejmują tę sesję. | Właściciel przyjął propozycję (D-282). |
 | 2026-12-31 | F8.10-C sesji 3b: Z-321. Krok 12e (K-1027) na początku sesji 4 planu F8.10. Prompt F8.10-E obejmuje ten krok. | Właściciel przyjął propozycję (D-283). |
 | 2026-12-31 | F8.11 i F8.12: zakaz zmiany `requires_grad` przy żywej pochodnej z `checkpoint`. Nowe warunkowe F8.11a i F8.12a po sesji 4 F8.10. | Polecenie właściciela (D-284), K-1027. |
+| 2026-12-31 | F8.11: Z-322 i Z-323. Nowe zadanie F8.11b z przeglądem, przed F8.15. F8.11a oznaczone jako niepotrzebne. | Właściciel przyjął propozycje (D-286). F8.15 jest typu R i nie zmienia kodu, więc zmiana wymaga osobnego zadania. |
