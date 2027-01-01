@@ -13,7 +13,6 @@ def test_disabled_context(device):
         np.testing.assert_array_equal(model(Tensor(np.eye(2))).numpy(), WEIGHTS)
 
 
-@pytest.mark.xfail(strict=True, reason="K-021")
 def test_autocast_scope(device):
     model = Linear()
     x = Tensor(np.eye(2))

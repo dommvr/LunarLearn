@@ -10,7 +10,6 @@ from .helpers import _VALUES, nf4_reference
 
 
 @pytest.mark.parametrize("scale,zero_point", [(0.25, 13.75), (2.0, 128.25)])
-@pytest.mark.xfail(strict=True, reason="K-1042")
 def test_affine_8bit_values_and_ste(device, scale, zero_point):
     # Round before adding the integer offset. Include both sides of each STE boundary.
     z = round(zero_point)
@@ -36,7 +35,7 @@ def test_affine_8bit_values_and_ste(device, scale, zero_point):
 
 @pytest.mark.parametrize("indices,packed", [
     ([0, 15, 10, 3], [15, 163]),
-    pytest.param([15, 2, 7], [242, 112], marks=pytest.mark.xfail(strict=True, reason="K-1043")),
+    pytest.param([15, 2, 7], [242, 112]),
 ])
 def test_pack_nibbles(device, indices, packed):
     data = utils.pack_4bit(backend.xp.asarray(indices, dtype=np.int8))
@@ -52,7 +51,7 @@ def test_unpack_truncates_padding(device):
 
 _fp8_devices = pytest.mark.parametrize("device", [
     "cpu",
-    pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-1046")]),
+    pytest.param("gpu", marks=[pytest.mark.gpu]),
 ], indirect=True)
 
 
@@ -63,12 +62,10 @@ def test_fp8_encoding(device):
     np.testing.assert_array_equal(q.numpy(), [0, 48, 184, 56, 58, 64, 126, 254, 127, 127])
 
 
-@pytest.mark.xfail(strict=True, reason="K-1044")
 def test_fp8_storage(lunar):
     assert utils.quantize_fp8(Tensor([1.])).dtype == np.uint8
 
 
-@pytest.mark.xfail(strict=True, reason="K-1045")
 def test_fp8_subnormal_rounding(lunar):
     # E4M3FN subnormals are multiples of 2**-9, with ties to even.
     q = utils.quantize_fp8(Tensor(np.array([0.75, 1.5, 3., 6.]) * 2**-9))
@@ -82,7 +79,6 @@ def test_fp8_decoding(device):
     np.testing.assert_array_equal(utils.dequantize_fp8(q).numpy(), expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-198")
 def test_quantize_4bit(device):
     packed, scales, shape = quantize_4bit(Tensor(_VALUES, requires_grad=True), block_size=2)
     assert shape == _VALUES.shape
@@ -106,7 +102,6 @@ def test_shape_required(lunar):
         dequantize_4bit(Tensor([0]), Tensor([0]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-198")
 def test_fake_quantize_4bit(device):
     x = Tensor(_VALUES, requires_grad=True)
     y = utils.fake_quantize_4bit(x, block_size=2)
@@ -114,7 +109,6 @@ def test_fake_quantize_4bit(device):
     np.testing.assert_allclose(y.numpy(), nf4_reference(_VALUES, 2)[1], rtol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-475")
 def test_4bit_ste_accumulates(device):
     x = Tensor(_VALUES, requires_grad=True)
     upstream = np.arange(-4., 5.).reshape(x.shape)

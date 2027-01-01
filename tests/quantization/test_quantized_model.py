@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 
 from lunarlearn.core import Tensor
 from lunarlearn.nn.optim.optimizers.sgd import SGD
@@ -8,14 +7,12 @@ from lunarlearn.quantization.quantized_model import QuantizedModel
 from .helpers import WEIGHTS, Linear, nf4_reference
 
 
-@pytest.mark.xfail(strict=True, reason="K-021")
 def test_construct(lunar):
     model = Linear()
     wrapped = QuantizedModel(model)
     assert list(wrapped.parameters()) == [model.weight]
 
 
-@pytest.mark.xfail(strict=True, reason="K-1047")
 def test_disabled(device):
     wrapped = QuantizedModel(Linear(), quantize=False)
     y = wrapped(Tensor(np.eye(2)))
@@ -23,7 +20,6 @@ def test_disabled(device):
     np.testing.assert_array_equal(y.numpy(), WEIGHTS)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1048")
 def test_forward(device):
     x = np.array([[1., 2.], [-1., 3.], [0., 1.]])
     wrapped = QuantizedModel(Linear(), block_size=2)
@@ -32,7 +28,6 @@ def test_forward(device):
     np.testing.assert_allclose(y.numpy(), x @ nf4_reference(WEIGHTS, 2)[1], rtol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1049")
 def test_load_after_forward(device):
     source = QuantizedModel(Linear(), block_size=2)
     target = QuantizedModel(Linear(-WEIGHTS), block_size=2)
@@ -42,7 +37,6 @@ def test_load_after_forward(device):
     np.testing.assert_allclose(target(x).numpy(), nf4_reference(WEIGHTS, 2)[1], rtol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1050")
 def test_sgd_updates_master_and_next_forward(device):
     model = Linear()
     wrapped = QuantizedModel(model, block_size=2)
