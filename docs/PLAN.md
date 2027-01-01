@@ -591,12 +591,12 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.13a | T+N | Krótkie: `checkpoint` odtwarza kwantyzację wag w powtórzeniu (D-296) | ten sam model bez `checkpoint` | K-1051 (Z-330) | Codex · high |
 | F8.14 | F | Przykład `examples/04_tiny_stories.py` i loader `load_tiny_stories` (D-227) | strata walidacji, próbki ocenione przez właściciela | Z-277 | Codex · high, pod RTX 4090 |
-| F8.14a | T+N | Krótkie: `ModelEMA` z LLaMA na GPU po złączonym SwiGLU (D-298) | ten sam model na CPU, średnia ze wzoru | K-1052 (Z-331) | Codex · high |
+| F8.14a | T+N | Krótkie: `ModelEMA` z LLaMA na GPU po złączonym SwiGLU i szybsze kodowanie wielu tekstów w `BPETokenizer` (D-298, D-299) | ten sam model na CPU, średnia ze wzoru; te same ID co dotychczasowe `encode` | K-1052 (Z-331), Z-332 | Codex · high |
 | F8.15 | R | Punkt kontrolny F8 → rozpisanie F9 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
-F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.11 niczego nie odłożyło, więc F8.11a nie ma. F8.11 → F8.11b, przed F8.15, w dowolnej kolejności wobec F8.12 (D-286). F8.11b → F8.11c → F8.11d → F8.11e, także przed F8.15 i niezależnie od F8.12 (D-288, D-289, D-290). F8.11e jest ostatnim zadaniem tej serii, F8.11f nie będzie. F8.12 niczego nie odłożyło, więc F8.12a nie ma. F8.12 → F8.12b, przed F8.15 (D-292). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.13 → F8.13a, przed F8.15 i niezależnie od F8.14 (D-296). F8.14 → F8.14a, przed F8.15 i niezależnie od F8.13a (D-298). F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 do sesji 3b włącznie → F8.11 i F8.12 (D-282, sesja 4 ich nie blokuje). F8.11 i F8.12 nie zmieniają `requires_grad`, gdy żyje pochodna z `checkpoint` (K-1027). Część, która tego wymaga, przechodzi do warunkowych F8.11a i F8.12a po sesji 4 F8.10, przed F8.15 (D-284). F8.11 niczego nie odłożyło, więc F8.11a nie ma. F8.11 → F8.11b, przed F8.15, w dowolnej kolejności wobec F8.12 (D-286). F8.11b → F8.11c → F8.11d → F8.11e, także przed F8.15 i niezależnie od F8.12 (D-288, D-289, D-290). F8.11e jest ostatnim zadaniem tej serii, F8.11f nie będzie. F8.12 niczego nie odłożyło, więc F8.12a nie ma. F8.12 → F8.12b, przed F8.15 (D-292). F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.13 → F8.13a, przed F8.15 i niezależnie od F8.14 (D-296). F8.14 → F8.14a, przed F8.15 i niezależnie od F8.13a (D-298, D-299). F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
 Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
@@ -771,6 +771,7 @@ Według publikacji modele poniżej 10 mln parametrów piszą na nich płynne i s
 - Skrypt w stylu `examples/03_char_gpt.py`: argumenty `--device`, `--steps`, `--amp`, `--prompt`, `--max-stories`. Szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci. Dane dla strony: slot `transformer.story-samples` (docs/website/README.md §5), eksportuje go W8. Zadanie zapisuje próbki w STATUS.md, a sam JSON slotu tworzy W8.
 
 **F8.14a — `ModelEMA` z LLaMA na GPU** (Z-331, K-1052, D-298). Złączony SwiGLU z F8.7 w `FeedForward.forward` liczy aktywację bez wywołania `self.activation`, więc na GPU ta warstwa zostaje niezainicjowana, a `ModelEMA` odrzuca każdy model z `swiglu` (LLaMA) już przy pierwszym `update`. Odtwarza się na GTX 1060 po jednym forwardzie, także bez AMP. Po zadaniu warstwa jest zainicjowana na obu ścieżkach, a `ModelEMA` działa z LLaMA na CPU i GPU. Wyrocznia: ten sam model na CPU i średnia ze wzoru d · średnia + (1 − d) · waga.
+Druga część (Z-332, D-299): `BPETokenizer.encode` pamięta zakodowane kawałki tylko w jednym wywołaniu, więc kodowanie tekstów po jednym jest ok. 4× wolniejsze niż jednym wywołaniem (16 mln znaków TinyStories: 5,4 s wobec 1,3 s, cały plik treningowy 763,5 s w F8.14). Po zadaniu kolejne wywołania korzystają ze wspólnej pamięci podręcznej kawałków w instancji, czyszczonej przy `train` i `load`, z limitem rozmiaru. Wyrocznia: te same ID co dotychczasowe `encode`. Pomiar przez `scripts/compare.py` (D-147).
 
 **F8.15 — punkt kontrolny F8** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, L3 nowych treningów (Faster R-CNN, TinyStories, kary GAN), zamknięcie K-1052 (F8.14a), pomiar kerneli na tym samym typie hosta co punkt odniesienia F8.7, przyczyna K-1012 (M3 po M2 w jednym procesie `benchmark.py` ok. 3× wolniejszy na GTX 1060, Z-312), rozpisanie F9.
 
@@ -786,7 +787,6 @@ Funkcje z backlogu STATUS.md §7, które nie zależą od rdzenia F8 (Z-297, D-24
 - Hooki obliczeń (compute hooks) i szybsze `zero_grad()`.
 - Łańcuchy Markowa i HMM w `ml`: forward-backward, Viterbi, Baum-Welch. Wyrocznia: pełne wyliczenie po wszystkich ścieżkach na małych przykładach.
 - Zmiana `epsilon` → `eps` (zmiana publicznego API, decyzja właściciela przed zadaniem).
-- Szybsze kodowanie wielu krótkich tekstów w `BPETokenizer` (Z-332, D-298): pamięć podręczna kawałków w instancji, czyszczona przy `train` i `load`, z limitem rozmiaru, albo `encode_batch` ze wspólną pamięcią. Dziś kodowanie historii po jednej jest ok. 4× wolniejsze niż jednym wywołaniem, a cały TinyStories trwa 763,5 s (F8.14). Wyrocznia: te same ID co dotychczasowe `encode`. Zadanie N z pomiarem przez `scripts/compare.py`.
 
 Dopisane przez właściciela (D-262):
 - **Interpretowalność:** mapy istotności (gradient wejścia, SmoothGrad), Integrated Gradients i Grad-CAM. Wystarczą zwykły backward i hooki aktywacji, bez pochodnych 2. rzędu.
@@ -1945,14 +1945,14 @@ STATUS.md: urządzenie, model procesora hosta, wersja kodu, czas, strata i prób
 
 #### F8.14a — `ModelEMA` z LLaMA na GPU (T+N, krótkie)
 
-Osobne zadanie przed F8.15, bo punkt kontrolny (typ R) nie zmienia kodu. Nie zależy od F8.13a. Bez osobnego przeglądu, F8.15 sprawdza zamknięcie K-1052. Pod niepotrzebny: błąd odtwarza się na GTX 1060.
+Osobne zadanie przed F8.15, bo punkt kontrolny (typ R) nie zmienia kodu. Nie zależy od F8.13a. Bez osobnego przeglądu, F8.15 sprawdza zamknięcie K-1052. Pod niepotrzebny: błąd odtwarza się na GTX 1060. Druga część to Z-332 (D-299), osobnym commitem.
 
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F8.14a (typ T+N, krótkie). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.14a w §4 oraz w docs/STATUS.md D-298, K-1052, Z-331 i sekcję „F8.14 — przykład TinyStories”.
-Zakres testów: tests/nn/transformer/ i tests/train/ (pliki `FeedForward` i `ModelEMA`). Zakres naprawy: lunarlearn/nn/transformer/feedforward.py. Nie zmieniaj `ModelEMA`, `core/`, `amp/` ani publicznego API.
-Dwa commity: testy, potem naprawa.
+Zadanie F8.14a (typ T+N, krótkie). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.14a w §4 oraz w docs/STATUS.md D-298, D-299, K-1052, Z-331, Z-332 i sekcję „F8.14 — przykład TinyStories”.
+Zakres testów: tests/nn/transformer/ i tests/train/ (pliki `FeedForward` i `ModelEMA`) oraz tests/tokenizer/. Zakres zmian: lunarlearn/nn/transformer/feedforward.py i lunarlearn/tokenizer/bpe.py. Nie zmieniaj `ModelEMA`, `core/`, `amp/` ani publicznego API.
+Commity: testy K-1052, naprawa K-1052, potem testy i zmiana Z-332 („F8.14a: speed up BPE encoding of many texts”).
 
 Zmiany (D-298):
 - K-1052: na złączonej ścieżce SwiGLU warstwa `self.activation` jest po forwardzie zainicjowana tak samo jak na zwykłej ścieżce (np. `initialize` z kształtem jej wejścia przy pierwszym wywołaniu). Wynik forwardu i backwardu bez zmian, bitowo na obu ścieżkach. Jeśli wybierzesz inny kształt naprawy, uzasadnij go w opisie commita.
@@ -1964,6 +1964,12 @@ COMMIT testów (CPU i `gpu`):
 Testy, które padają przed naprawą, oznacz `xfail(strict=True, reason="K-1052")`. Dotychczasowych testów nie zmieniaj.
 Przed ostatnim commitem z kodem uruchom `python scripts/check.py affected --base <ostatni commit przed zadaniem>`.
 Kontrola czułości: aktywacja nieoznaczona jako zainicjowana na ścieżce złączonej, inicjalizacja z błędnym kształtem, złączona ścieżka wyłączona tylko w teście (test `ModelEMA` na GPU musi nadal przechodzić przez złączony kernel; sprawdź to w teście).
+
+Z-332 (D-299), po naprawie K-1052:
+- `BPETokenizer` trzyma pamięć podręczną zakodowanych kawałków w instancji i używa jej w kolejnych wywołaniach `encode` i `encode_batch`. `train` i `load` ją czyszczą. Rozmiar ma limit (np. liczba kawałków), po którym pamięć nie rośnie dalej. Stan pamięci nie trafia do `save`.
+- Testy (wyrocznia: dotychczasowe `encode`, czyli lokalna pamięć jednego wywołania albo `_encode_chunk` dla każdego kawałka): te same ID dla wielu tekstów kodowanych po jednym, po `train` na innym tekście i po `load` innego tokenizera (brak starych wpisów), przy przekroczonym limicie, dla `type="characters"` z `<unk>`, `lowercase` i `add_bos`/`add_eos`.
+- Pomiar `scripts/compare.py` na CPU: kodowanie po jednym kilku tysięcy historii w stylu TinyStories (jak w F8.14, słownik 4096, wzorzec `gpt2`). Zmiana zostaje według D-147 (co najmniej ok. 20% szybciej, tabela w STATUS.md). Zmierz też pamięć przy limicie.
+- Kontrola czułości: pamięć nieczyszczona przy `train`, nieczyszczona przy `load`, limit ignorowany, klucz bez `lowercase` (gdy normalizacja jest po kluczu).
 ```
 
 #### F8.15 — punkt kontrolny F8 (R)
@@ -2255,3 +2261,4 @@ Commit: "W{n}: ...".
 | 2027-01-01 | F8.12-C: Z-327 i Z-328. Nowe krótkie zadanie F8.12b (K-1040, R1 z każdą stratą) po F8.12 i przed F8.15, bez osobnego przeglądu. F8.12a oznaczone jako niepotrzebne. F8.15 sprawdza też K-1040 i mierzy wzrost skali AMP. | Właściciel przyjął propozycje (D-292). |
 | 2027-01-01 | F8.13-C: Z-330. Nowe krótkie zadanie F8.13a (K-1051) po F8.13 i przed F8.15, bez osobnego przeglądu. F8.15 sprawdza też K-1051. | Właściciel przyjął propozycję (D-296). |
 | 2027-01-01 | F8.14: Z-331 i Z-332. Nowe krótkie zadanie F8.14a (K-1052, `ModelEMA` z LLaMA na GPU) po F8.14 i przed F8.15, bez osobnego przeglądu. F8.15 sprawdza też K-1052. Szybsze kodowanie BPE w szkicu F9. | Właściciel przyjął obie propozycje (D-298). |
+| 2027-01-01 | Z-332 przeniesiona ze szkicu F9 do F8.14a jako druga część zadania, osobnym commitem. | Polecenie właściciela (D-299). |
