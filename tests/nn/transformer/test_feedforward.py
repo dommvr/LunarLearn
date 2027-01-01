@@ -72,3 +72,22 @@ def test_layer_states_match_cpu(lunar, gpu, monkeypatch, fused_calls, build, kin
         model(x)
     assert bool(fused_calls) == (kind != "composite")
     assert _states(model) == expected
+
+
+@pytest.mark.gpu
+def test_first_fused_call(lunar, gpu, fused_calls):
+    # Only the first call finishes the lazy initialization, so it has its own code path.
+    lunar.use_gpu(warmup=False)
+    layer, x = _feed_forward()
+    x.requires_grad = True
+    results = []
+    for enabled in (True, True, False):
+        with lunar.custom_kernels(enabled):
+            out = layer(x)
+            grad, = lunar.autograd.grad((out * out).sum(), x)
+        results.append([out.data.get(), grad.data.get()])
+    assert len(fused_calls) == 4
+    first, second, composite = results
+    for a, b, c in zip(first, second, composite, strict=True):
+        np.testing.assert_array_equal(a, b)
+        np.testing.assert_allclose(a, c, rtol=1e-12, atol=1e-14)
