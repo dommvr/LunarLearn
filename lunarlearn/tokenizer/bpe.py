@@ -4,6 +4,12 @@ import re
 from collections import Counter, OrderedDict, defaultdict
 from .utils import _restore_pattern, compile_pattern
 
+# Limits of the encoded chunks that a tokenizer keeps between calls. Typical words of a
+# corpus fit, and even the longest chunks allowed here stay below about 100 MB in total.
+_CACHED_CHUNKS = 65_536
+_CACHED_CHUNK_CHARS = 32
+
+
 class BPETokenizer:
     """Learn byte-pair merges and encode text by replaying them.
 
@@ -59,6 +65,8 @@ class BPETokenizer:
         self.next_id = 0
         # An empty vocabulary is valid after training on empty text, so keep a flag.
         self._trained = False
+        # chunk -> tuple of its IDs under the current merges, see encode
+        self._chunk_cache = {}
 
     def _init_special_tokens(self):
         if not self.add_special_tokens:
@@ -82,6 +90,7 @@ class BPETokenizer:
         self.id2sym.clear()
         self.sym2id.clear()
         self.merges.clear()
+        self._chunk_cache.clear()
         self.special_tokens = self._init_special_tokens()
         num_specials = len(self.special_tokens)
         if self.type == "bytes":
@@ -312,6 +321,10 @@ class BPETokenizer:
         """Encode text as token IDs.
 
         The merges are applied inside each chunk in the order in which they were learned.
+        The IDs of up to 65 536 short chunks are kept for later calls, so encoding many
+        texts one by one replays the merges only once per distinct word. ``train`` and
+        ``load`` clear them. Do not edit ``merges`` or ``special_tokens`` by hand
+        between calls, because the kept IDs would not change.
 
         Args:
             text (str): Text to encode.
@@ -330,13 +343,18 @@ class BPETokenizer:
             raise RuntimeError(
                 "BPETokenizer has no vocabulary yet. Call train() or load() before encode()."
             )
-        # Words repeat, so each distinct chunk is encoded once.
-        encoded = {}
+        # Words repeat within a text and between texts, so each distinct chunk is encoded
+        # once. Chunks that do not fit in the cache are remembered only during this call.
+        cache = self._chunk_cache
+        local = {}
         ids = []
         for chunk in self._normalize_text(text):
-            if chunk not in encoded:
-                encoded[chunk] = self._encode_chunk(chunk)
-            ids.extend(encoded[chunk])
+            encoded = cache.get(chunk) or local.get(chunk)
+            if encoded is None:
+                encoded = tuple(self._encode_chunk(chunk))
+                fits = len(cache) < _CACHED_CHUNKS and len(chunk) <= _CACHED_CHUNK_CHARS
+                (cache if fits else local)[chunk] = encoded
+            ids.extend(encoded)
 
         if self.add_special_tokens:
             if add_bos:
@@ -408,6 +426,7 @@ class BPETokenizer:
         """
         with open(path, "r", encoding="utf-8") as f:
             obj = json.load(f)
+        self._chunk_cache.clear()
         self.type = obj["type"]
         self.vocab_size = obj["vocab_size"]
         self.lowercase = obj["lowercase"]
