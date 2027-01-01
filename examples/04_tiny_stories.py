@@ -19,6 +19,7 @@ stories takes about 13 minutes on a fast CPU.
 import argparse
 import hashlib
 import math
+import sys
 from pathlib import Path
 from time import perf_counter
 
@@ -197,6 +198,9 @@ def main():
     if args.prompt is not None and not args.prompt:
         parser.error("--prompt must not be empty")
 
+    # A console or pipe with a legacy code page (e.g. cp1252 on Windows) cannot show
+    # every character a sample may contain; print a replacement instead of failing.
+    sys.stdout.reconfigure(errors="replace")
     if args.device == "gpu":
         use_gpu()
     else:
