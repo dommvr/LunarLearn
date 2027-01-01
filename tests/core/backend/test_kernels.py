@@ -1105,3 +1105,79 @@ def test_layernorm_array_epsilon_is_copied(lunar, gpu):
     ref = to_torch(values, requires_grad=True)
     expected = torch.nn.functional.layer_norm(ref, (5,), eps=0.125)
     assert_close_torch(g, torch.autograd.grad(expected, ref, to_torch(upstream))[0])
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_attention_fusions_are_built_once(gpu, masked):
+    # A new set of fused functions on every call would trace the Python code again.
+    args = np.dtype("float32"), masked
+    assert kernels._attention_kernel(*args) is kernels._attention_kernel(*args)
+
+
+def test_attention_half_scores_keep_full_precision(lunar, gpu):
+    # Half sums over 512 keys and rounded weights in the projection would both
+    # exceed one rounding of the exact result.
+    lunar.use_gpu(warmup=False)
+    rng = np.random.default_rng(42)
+    scores, seed = rng.normal(size=(2, 1, 1, 8, 512)).astype("float16")
+    seed += 8  # g - sum(g * p) cancels, so errors of p are amplified
+    x = lunar.Tensor(scores, dtype="float16", requires_grad=True)
+    p = ScaledDotProductAttention()._scores(x, 0.5, None, None)
+    p.backward(gpu.asarray(seed))
+    ref = to_torch(scores.astype("float64"), requires_grad=True)
+    expected = (ref * 0.5).softmax(-1)
+    expected.backward(to_torch(seed.astype("float64")))
+    assert p.grad_fn == "attention_scores" and p.dtype == x.grad.dtype == np.float16
+    half = np.finfo("float16").eps
+    assert_close_torch(p, expected, rtol=half, atol=1e-7)
+    assert_close_torch(x.grad, ref.grad, rtol=half, atol=1e-7)
+
+
+@pytest.mark.parametrize("dtype", ["bool", "int32"])
+def test_attention_mask_larger_than_batch(lunar, gpu, dtype):
+    # Three masks share one set of scores, whose gradient sums over all of them.
+    lunar.use_gpu(warmup=False)
+    rng = np.random.default_rng(42)
+    scores, seed = rng.normal(size=(1, 2, 4, 5)), rng.normal(size=(3, 2, 4, 5))
+    keep = rng.random((3, 1, 4, 5)) < 0.6
+    keep[..., 0] = True
+    x = lunar.Tensor(scores, dtype="float64", requires_grad=True)
+    p = ScaledDotProductAttention()._scores(x, 0.5, gpu.asarray(keep, dtype=dtype), None)
+    p.backward(gpu.asarray(seed))
+    ref = to_torch(scores, requires_grad=True)
+    expected = (ref * 0.5).masked_fill(~torch.from_numpy(keep), -torch.inf).softmax(-1)
+    expected.backward(to_torch(seed))
+    assert p.grad_fn == "attention_scores"
+    assert_close_torch(p, expected)
+    assert_close_torch(x.grad, ref.grad)
+
+
+def test_attention_double_precision(lunar, gpu):
+    # Scores rounded to float32 would leave errors near 1e-8 in the weights.
+    lunar.use_gpu(warmup=False)
+    scores, seed = np.random.default_rng(42).normal(size=(2, 1, 2, 4, 5))
+    x = lunar.Tensor(scores, dtype="float64", requires_grad=True)
+    p = ScaledDotProductAttention()._scores(x, 0.5, None, None)
+    p.backward(gpu.asarray(seed))
+    ref = to_torch(scores, requires_grad=True)
+    expected = (ref * 0.5).softmax(-1)
+    expected.backward(to_torch(seed))
+    assert p.grad_fn == "attention_scores"
+    assert_close_torch(p, expected, rtol=1e-12, atol=1e-14)
+    assert_close_torch(x.grad, ref.grad, rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_attention_ignores_gradients_of_masked_keys(lunar, gpu, enabled):
+    # A masked weight is a constant zero, so even a NaN gradient there has no effect.
+    lunar.use_gpu(warmup=False)
+    scores, seed = np.random.default_rng(42).normal(size=(2, 1, 2, 5, 5))
+    keep = np.tri(5, dtype=bool)
+    x = lunar.Tensor(scores, dtype="float64", requires_grad=True)
+    with lunar.custom_kernels(enabled):
+        p = ScaledDotProductAttention()._scores(x, 0.5, gpu.asarray(keep), None)
+    p.backward(gpu.asarray(np.where(keep, seed, np.nan)))
+    ref = to_torch(scores, requires_grad=True)
+    expected = (ref * 0.5).masked_fill(~torch.from_numpy(keep), -torch.inf).softmax(-1)
+    expected.backward(to_torch(np.where(keep, seed, 0)))
+    assert_close_torch(x.grad, ref.grad)

@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja 2027-01-01 — F8.7 E, sesja 6, plan zrealizowany, K-1019 zamknięte. F8.12b zamyka K-1040. Wcześniej przegląd F8.12-C, przyjęte Z-327 i Z-328 (D-292), nowe zadanie F8.12b. F8.12 (K-894, K-255). F8.11e (Z-326, D-290, K-1039 naprawione), ostatnie zadanie serii F8.11. F8.11d (Z-325, K-1038 naprawione). F8.11c (Z-324, K-1035–K-1037 naprawione). F8.11b (Z-322, Z-323) i przegląd F8.11b-C: Trainer przekazuje bieżącą partię karom z D-287. K-1027 pozostaje w planie F8.10, krok 12e.
+Ostatnia aktualizacja 2027-01-01 — przegląd końcowy F8.7-C, F8.7 zamknięte. F8.7 E, sesja 6, plan zrealizowany, K-1019 zamknięte. F8.12b zamyka K-1040. Wcześniej przegląd F8.12-C, przyjęte Z-327 i Z-328 (D-292), nowe zadanie F8.12b. F8.12 (K-894, K-255). F8.11e (Z-326, D-290, K-1039 naprawione), ostatnie zadanie serii F8.11. F8.11d (Z-325, K-1038 naprawione). F8.11c (Z-324, K-1035–K-1037 naprawione). F8.11b (Z-322, Z-323) i przegląd F8.11b-C: Trainer przekazuje bieżącą partię karom z D-287. K-1027 pozostaje w planie F8.10, krok 12e.
 
 ---
 
@@ -14,9 +14,51 @@ Ostatnia aktualizacja 2027-01-01 — F8.7 E, sesja 6, plan zrealizowany, K-1019 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.7-C, przegląd końcowy** (Claude Code · xhigh, lokalnie). Sesja 6 i kryteria całego planu, pełne testy GPU i A/B na GTX 1060 (D-259). Potem F8.10 E, sesja 4 (kroki 12e, 13 i 14). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.10 E, sesja 4** (kroki 12e, 13 i 14). F8.7 zamknięte po przeglądzie końcowym. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **F8.7 E6**, `759649c (clean)`, `check.py quick tests --slow -n 4` (i5-4460) CPU 23 179, wolne CPU 159, `pytest -m gpu` (RTX 4090, Ryzen 9 7950X, `nproc 13`) 14 007 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. **Ostatni check.py full** F8.12-C (`74bc2cd + uncommitted changes`, i5-4460, GTX 1060), CPU 23 177, wolne CPU 159, GPU 13 957 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. |
+| Testy | **Ostatni check.py full** F8.7-C, `--sequential`, `4c14cda + uncommitted changes` (tylko nowe testy), i5-4460, GTX 1060. CPU 23 179, wolne CPU 159, GPU bez `slow` 13 993 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 633 s. Ostatnie pełne `pytest -m gpu` na RTX 4090: F8.7 E6, `759649c (clean)`, 14 007 passed. |
+
+### Przegląd F8.7-C, sesja 6 (kroki 16a–18) i całe zadanie (2027-01-01)
+
+Claude Code. Zakres: `e1c6cbd`, `759649c`, `4c14cda` (autor Codex) oraz kryterium ukończenia planu. Intel Core i5-4460 i GTX 1060, bez poda. **Bez uwag poważnych i drobnych do kodu biblioteki, bez nowych K i Z.** Jedyne braki dotyczyły testów i są uzupełnione.
+
+**Fuzja attention**
+- **Wobec wersji podstawowej i torch (float64).** 3000 losowych wywołań z backwardem, kernel użyty w 2679. Kształty z pustymi osiami, dziesięć rodzajów masek (także puste wiersze, liczby całkowite, NumPy i maska z większą partią niż wyniki), trzy układy pamięci, remisy, NaN, ±inf i wartości do 65504 albo 1e6, float16, float32, float64 i AMP.
+  Wzorce wartości nieskończonych identyczne. W float32 i float64 największy błąd taki sam jak wersji podstawowej. W float16 i AMP fuzja myli się najwyżej o 0,25 eps, wersja podstawowa do 510 eps.
+- **Typ wag.** Ten sam co bez kerneli, także z dropoutem i w `LocalAttention`. Prywatne `_scores` bez maski w AMP zwraca float16 zamiast float32, ale `dropout` w `_attend` i tak rzutuje wagi do float16.
+- **Pochodne 1.–3. rzędu** w float64: największy błąd względny wobec torch 6e-15 (60 losowych przypadków). W AMP gradient z `create_graph=True` ma ten sam błąd co zwykły.
+- **Pamięć grafu** dla 16×4×128×128 w float32 z maską: 20,0 → 4,0 MB, szczyt 24,1 → 12,1 MB.
+- **Kompilacja.** Po pierwszych kształtach (z osią o rozmiarze 1 i bez niej) kolejne długości sekwencji nie kompilują nic nowego.
+
+**Krok 16a.** K-1019 naprawione zgodnie z D-279. Powrót obliczeń w float16 osobno w GELU, Swish i SwiGLU oraz trzymanie rzutowanego wejścia wykrywają testy autora.
+
+**Przełącznik.** Wyłączony daje bitowo wyniki i gradienty z `5684988` dla czterech klas attention × trzy tryby pozycji × cztery maski, CPU i GPU, na GPU także AMP i float16. Import, forward i backward bez CuPy działają, a import i `use_gpu()` nie budują żadnego kernela.
+
+**Czułość.** 26 uszkodzeń. Z 25 pierwszych testy autora wykryły 17. Dwa są równoważne: dropout na pustej tablicy oraz stałe float16 w fuzji, bo skala float32 i tak wymusza float32. Pozostałe sześć i 26., mocniejsze uszkodzenie (logity rzutowane do float16) wykrywają nowe testy w `tests/core/backend/test_kernels.py` (8 przypadków GPU):
+
+| Uszkodzenie, wcześniej niewykryte | Nowy test |
+|---|---|
+| Fabryka bez `cache` | `test_attention_fusions_are_built_once` |
+| Backward z wag zaokrąglonych do float16, softmax w float16 | `test_attention_half_scores_keep_full_precision` |
+| Brak `unbroadcast` przy masce z większą partią | `test_attention_mask_larger_than_batch` |
+| float64 liczone w float32 | `test_attention_double_precision` |
+| Brak maski w iloczynie g·p albo w wyniku backwardu | `test_attention_ignores_gradients_of_masked_keys` |
+
+**Zakres i pomiary autora.** Zmiany mieszczą się w planie i D-279, odstępstwa są w §7, publiczne API bez zmian, opisy commitów poprawne. Procenty w tabelach sesji 6 przeliczone i zgodne, off i on z tej samej karty i hosta, suma SHA-256 lokalnego JSON dla W8 zgodna. Logów z poda nie sprawdzano.
+Oba kierunki attention spełniają D9. `compare.py e1c6cbd 759649c`, GTX 1060, jedna seria po 4 procesy, cała warstwa attention 64×4×128×32 z maską, float32, forward i backward: 8,441 → 5,536 ms (−34,4%, `clear`), różnice najwyżej 2,4e-7. Łatwego zysku w zakresie nie znaleziono.
+
+**A/B na GTX 1060**, i5-4460, `4c14cda (clean)`, 00:35–00:40 UTC. Pięć par osobnych procesów off → on, każdy model i tryb AMP osobno. Q1/mediana/Q3 z median procesów w ms. Przedziały rozłączne i żaden krok nie zwolnił, więc bez drugiej serii.
+
+| Krok | off | on | Zmiana |
+|---|---|---|---|
+| M2 | 71,61/71,63/71,75 | 63,02/63,96/64,86 | −10,7% |
+| M2 AMP | 82,71/82,79/83,68 | 75,07/75,41/75,48 | −8,9% |
+| M3 | 118,34/118,50/118,80 | 75,45/75,73/76,31 | −36,1% |
+| M3 AMP | 141,60/141,90/142,56 | 97,47/97,53/98,35 | −31,3% |
+
+**Kryterium ukończenia spełnione.** Kernele i fuzje mają testy wobec wersji podstawowej i torch oraz zapisany zysk. Zgodność bitową z `5684988` przy wyłączonym przełączniku sprawdziły przeglądy kolejnych sesji. M2 i M3 są w progach (wyniki autora z RTX 4090) i szybsze niż w bazie. Import bez CuPy działa, przykład i JSON dla W8 są gotowe. K-1012 zostaje w F8.15.
+
+**Testy.** `check.py full --sequential`, `4c14cda + uncommitted changes` (tylko nowe testy). CPU 23 179, wolne CPU 159, GPU 13 993 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 633 s.
 
 ### F8.7 E, sesja 6 — odtwarzanie aktywacji i fuzja attention (2027-01-01)
 
@@ -2496,6 +2538,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- **F8.7 E6**, `759649c (clean)`, `check.py quick tests --slow -n 4` (i5-4460) CPU 23 179, wolne CPU 159, `pytest -m gpu` (RTX 4090, Ryzen 9 7950X, `nproc 13`) 14 007 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. **Przedostatni check.py full** F8.12-C (`74bc2cd + uncommitted changes`, i5-4460, GTX 1060), CPU 23 177, wolne CPU 159, GPU 13 957 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu.
 - **F8.12b**, `check.py affected --base 4c95da0` na `bc3f2ec + uncommitted changes` (i5-4460, GTX 1060), 43/221 plików. CPU 2442, wolne CPU 73, GPU 778 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 190 s.
 
 - **F8.12-C, ostatni check.py full** `check.py full` na `74bc2cd + uncommitted changes` (nowe testy, biblioteka bez zmian), i5-4460 i GTX 1060. CPU 23 177, wolne CPU 159, GPU 13 957 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 452 s.
