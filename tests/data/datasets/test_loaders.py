@@ -595,7 +595,7 @@ def test_digests(tmp_path, monkeypatch, name):
     calls = {
         "movielens": [{"version": "100k"}, {"version": "1m"}],
         "voc2007_detection": [{"subset": "test"}],
-        "tiny_stories": [{"split": "train"}, {"split": "valid"}],
+        "tiny_stories": [dict(options, split="train"), dict(options, split="valid")],
     }.get(name, [options])
     for kwargs in calls:
         datasets.load(name, data_home=tmp_path, **kwargs)

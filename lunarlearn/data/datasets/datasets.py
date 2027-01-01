@@ -1820,6 +1820,156 @@ def load_tiny_shakespeare(
     return out
 
 
+_TINY_STORIES_URL = "https://huggingface.co/datasets/roneneldan/TinyStories/resolve/main/"
+_TINY_STORIES_FILES = {
+    # MD5 checked on a full download (F8.14, 2027-01-01); SHA-256 equals the LFS oid on Hugging Face.
+    "train": ("TinyStoriesV2-GPT4-train.txt", "f14749c06624ab6311c8e50ca80f4043"),
+    "valid": ("TinyStoriesV2-GPT4-valid.txt", "8caebaf671ccbaaafe769409ef7f63c7"),
+}
+_END_OF_TEXT = "<|endoftext|>"
+
+
+def _read_stories(path, max_stories=None, chunk_chars=1 << 20):
+    """Return the stripped, nonempty stories of a file separated by <|endoftext|>.
+
+    The file is read in chunks and reading stops once ``max_stories`` stories are
+    complete, so a small subset of the 2.2 GB training file costs little time and
+    memory. The text after the last separator of a chunk may continue in the next
+    chunk (possibly with half of a separator), so it is carried over.
+    """
+    stories = []
+    tail = ""
+    # Strict decoding: a damaged file fails instead of silently changing the text.
+    with open(path, "r", encoding="utf-8") as f:
+        while max_stories is None or len(stories) < max_stories:
+            chunk = f.read(chunk_chars)
+            parts = (tail + chunk).split(_END_OF_TEXT)
+            # At the end of the file the last part is a complete story.
+            tail = parts.pop() if chunk else ""
+            stories.extend(story for story in map(str.strip, parts) if story)
+            if not chunk:
+                break
+    return stories if max_stories is None else stories[:max_stories]
+
+
+def load_tiny_stories(
+    *,
+    split="train",
+    max_stories=None,
+    return_X_y=True,
+    as_dataset=False,
+    dtype=None,
+    shuffle=False,
+    random_state=None,
+    data_home=None,
+    download=True,
+    block_size=256,
+    stride=256,
+    tokenizer=None,
+    return_text=False,
+):
+    """TinyStories (GPT-4 version) as a list of stories or as LM windows.
+
+    TinyStories (Eldan and Li, 2023, arXiv:2305.07759) contains short stories
+    with the vocabulary of a 3-4 year old, written by GPT-3.5 and GPT-4. The files
+    ``TinyStoriesV2-GPT4-{train,valid}.txt`` come from the Hugging Face dataset
+    ``roneneldan/TinyStories``: 2 717 495 training stories (2.2 GB) and 27 630
+    validation stories (22.5 MB), separated by ``<|endoftext|>``. The first
+    validation story starts in the middle of a sentence, as in the original file.
+
+    Args:
+        split (str): ``"train"`` or ``"valid"`` (default ``"train"``).
+        max_stories (int, optional): Use only the first stories of the file. Reading
+            stops there, but ``download=True`` always fetches and verifies the
+            whole file. Default None, all stories.
+        return_X_y (bool): Return ``(X, y)`` instead of a ``DatasetBundle``.
+        as_dataset (bool): Return an ``ArrayDataset`` of the windows.
+        dtype (numpy dtype, optional): Type of the windows (default int64).
+        shuffle (bool): Permute the windows with ``random_state``.
+        random_state (int or Generator, optional): Seed of the permutation.
+        data_home (str, optional): Cache root, see ``get_data_home``.
+        download (bool): Download the file if it is missing or damaged (default True).
+        block_size (int): Window length T, at least 2 (default 256).
+        stride (int): Distance between window starts (default 256).
+        tokenizer (object, optional): Object with ``encode(text, add_eos=True)``,
+            e.g. ``BPETokenizer``. Each story ends with the ``<eos>`` ID, so a model
+            learns where a story stops.
+        return_text (bool): Return the list of story strings (default False).
+
+    Returns:
+        list[str] if ``return_text``. Otherwise windows ``X`` (N, T) and next-token
+        targets ``y`` (N, T) of the stories joined in file order, as a tuple, a
+        ``DatasetBundle`` or an ``ArrayDataset``. Without a tokenizer the IDs are
+        characters: 0 ends a story and 1, 2, ... are the sorted characters of the
+        chosen stories, so the two splits can have different vocabularies.
+
+    Raises:
+        ValueError: For an unknown split, ``max_stories < 1`` or ``block_size < 2``.
+        FileNotFoundError: If ``download=False`` and the file is not cached.
+        RuntimeError: If the stories are shorter than ``block_size + 1`` IDs.
+        UnicodeDecodeError: If the read part of the file is not valid UTF-8.
+
+    Example:
+        >>> stories = load_tiny_stories(split="valid", return_text=True, max_stories=100)
+        >>> X, y = load_tiny_stories(split="valid", tokenizer=tokenizer, max_stories=1000)
+    """
+    if split not in _TINY_STORIES_FILES:
+        raise ValueError(f"split must be one of {sorted(_TINY_STORIES_FILES)}, got {split!r}")
+    if max_stories is not None and max_stories < 1:
+        raise ValueError(f"max_stories must be a positive integer or None, got {max_stories}")
+    T = int(block_size)
+    S = int(stride)
+    if T < 2:
+        raise ValueError(f"block_size must be >= 2, got {block_size}")
+
+    fname, md5 = _TINY_STORIES_FILES[split]
+    ddir = os.path.join(get_data_home(data_home), "tiny_stories")
+    fpath = os.path.join(ddir, fname)
+    if download:
+        _download(_TINY_STORIES_URL + fname, fpath, expected_md5=md5)
+    elif not os.path.isfile(fpath):
+        raise FileNotFoundError(f"{fname} not found in {ddir}. Set download=True or place the file there manually.")
+
+    stories = _read_stories(fpath, max_stories)
+    if return_text:
+        return stories
+
+    if tokenizer is not None:
+        ids = []
+        for story in stories:
+            ids.extend(tokenizer.encode(story, add_eos=True))
+    else:
+        chars = sorted(set().union(*stories))
+        stoi = {ch: i for i, ch in enumerate(chars, start=1)}
+        ids = []
+        for story in stories:
+            ids.extend(stoi[ch] for ch in story)
+            ids.append(0)
+    ids = np.asarray(ids, dtype=np.int64)
+    if ids.shape[0] < T + 1:
+        raise RuntimeError(f"The stories have {ids.shape[0]} IDs, fewer than block_size + 1 = {T + 1}. "
+                           "Use more stories or a smaller block_size.")
+
+    # Row r covers ids[starts[r] : starts[r] + T + 1]; y is X shifted by one ID.
+    starts = np.arange(0, ids.shape[0] - T, S)
+    windows = ids[starts[:, None] + np.arange(T + 1)]
+    X = windows[:, :-1]
+    y = windows[:, 1:]
+    if shuffle:
+        perm = _get_rng(random_state).permutation(X.shape[0])
+        X = X[perm]
+        y = y[perm]
+    out_dtype = np.int64 if dtype is None else dtype
+    X = np.ascontiguousarray(X, dtype=out_dtype)
+    y = np.ascontiguousarray(y, dtype=out_dtype)
+
+    if as_dataset:
+        return ArrayDataset(X, y, to_tensor=False)
+    if return_X_y:
+        return X, y
+    return DatasetBundle(X=X, y=y, description=f"TinyStories ({split}) LM windows")
+
+
 class OxfordIIITPetDataset(Dataset):
     """
     Returns dict sample:
@@ -2135,6 +2285,7 @@ _DATASETS = {
     "stl10": load_stl10,
     "ag_news": load_ag_news,
     "tiny_shakespeare": load_tiny_shakespeare,
+    "tiny_stories": load_tiny_stories,
     "oxford_iiit_pet": load_oxford_iiit_pet,
     "voc2007_detection": load_voc2007_detection
 }
