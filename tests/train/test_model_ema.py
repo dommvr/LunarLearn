@@ -8,12 +8,13 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 import lunarlearn
 from lunarlearn.amp import amp
 from lunarlearn.core import Parameter, Tensor
+from lunarlearn.core.backend import kernels
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm, Dense
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.normalization import SpectralNorm
-from lunarlearn.nn.optim.optimizers import SGD, Adam
+from lunarlearn.nn.optim.optimizers import SGD, Adam, AdamW
 from lunarlearn.train.callbacks import Callback, ModelCheckpoint, ModelEMA
 from lunarlearn.train import Trainer
 from lunarlearn.train.metrics import F1_score, Metric
@@ -519,3 +520,79 @@ def test_language_models(build, options):
             assert_close_torch(value, reference, atol=1e-14, rtol=1e-14)
     for p, value in zip(model.parameters(), second, strict=True):
         np.testing.assert_array_equal(p.data, value)
+
+
+# SwiGLU computed by one fused GPU kernel (K-1052)
+
+
+def _llama_steps(ids, start=None, mixed=False, use_trainer=False):
+    """Take two AdamW steps and return the initial weights, those after each step, and the averages."""
+    model = nlp.LLaMA(vocab_size=11, d_model=8, n_heads=2, n_kv_heads=2, n_layers=2, ff_dim=13, max_len=6)
+    batches = [(Tensor(x[:, :-1], dtype=np.int64), Tensor(x[:, 1:], dtype=np.int64)) for x in ids]
+    model(batches[0][0])
+    if start is not None:
+        for p, value in zip(model.parameters(), start, strict=True):
+            p.data[...] = Tensor(value, dtype=p.data.dtype).data
+
+    def weights():
+        return [to_torch(p.data).double().numpy().copy() for p in model.parameters()]
+
+    # The first step is lr * g / (|g| + eps), so it multiplies a rounding error of g by up to
+    # lr / eps. A large epsilon keeps this factor at 0.5.
+    optimizer = AdamW(learning_rate=0.05, epsilon=0.1)
+    loss_fn = CrossEntropy(axis=-1)
+    ema = ModelEMA(0.75)
+    history = [weights()]
+    if use_trainer:
+        class Record(Callback):
+            def on_batch_end(self, trainer, **logs):
+                history.append(weights())
+
+        trainer = Trainer(model, optimizer, loss_fn)
+        trainer.register_callbacks([Record(), ema])
+        trainer.train(batches, batches, epochs=1, train_amp=mixed, eval_amp=mixed)
+        assert trainer.trained_steps == 2
+        assert np.isfinite(trainer.history.records[0]["val_loss"])
+    else:
+        for x, y in batches:
+            optimizer.zero_grad(model.parameters())
+            with amp.autocast(enabled=mixed):
+                loss = loss_fn(model(x), y)
+            amp.scale_loss(loss).backward()
+            amp.step_if_ready(optimizer, model)
+            amp.update_scale()
+            ema.update(model)
+            history.append(weights())
+    ema.copy_to(model)
+    return *history, weights()
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-1052")
+@pytest.mark.parametrize("use_trainer", [False, True])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_fused_swiglu(lunar, gpu, monkeypatch, use_trainer, mixed):
+    calls = []
+
+    def swiglu(*args, call=kernels.swiglu):
+        calls.append(args[0].dtype)
+        return call(*args)
+
+    monkeypatch.setattr(kernels, "swiglu", swiglu)
+    ids = np.random.randint(11, size=(2, 3, 7))
+    start, _, _, reference = _llama_steps(ids)
+    assert not calls
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(mixed)
+    lunar.set_scaling_factor(16)
+    initial, first, second, average = _llama_steps(ids, start, mixed, use_trainer)
+
+    # Forward and backward of both steps must use the kernel in each of the two blocks.
+    assert calls.count(gpu.float16 if mixed else gpu.float32) >= 8
+    for w0, w1, w2, actual, expected in zip(initial, first, second, average, reference, strict=True):
+        assert np.abs(w2 - w0).max() > 1e-3
+        np.testing.assert_allclose(actual, 0.75 * w1 + 0.25 * w2, rtol=3e-7, atol=3e-8)
+        # float16 activations round to about 1e-3, float32 ones to about 1e-7.
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-3 if mixed else 1e-6)
