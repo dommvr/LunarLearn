@@ -81,7 +81,13 @@ class FeedForward(BaseLayer):
         if (self.dense3 is not None and type(self.activation) is Activation
                 and self.activation._func is swish and self.activation.activity_regularizer is None
                 and kernels.usable(a.data, allow_half=True)):
-            out = _swiglu(a, self.dense3(x))
+            b = self.dense3(x)
+            if self.activation._initialized:
+                out = _swiglu(a, b)
+            else:
+                # The kernel replaces the call of self.activation, so finish its first
+                # call here as BaseLayer.__call__ does. Otherwise it stays uninitialized.
+                out = self.activation._run_with_pending_state(_swiglu, a, b)
         else:
             out = self.activation(a)
             if self.dense3 is not None:

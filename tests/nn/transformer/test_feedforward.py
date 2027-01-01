@@ -54,8 +54,8 @@ def test_forward_initializes_every_layer(lunar, build):
 @pytest.mark.parametrize("build", [_feed_forward, _llama])
 @pytest.mark.parametrize("kind", [
     "composite",
-    pytest.param("fused", marks=pytest.mark.xfail(strict=True, reason="K-1052")),
-    pytest.param("amp", marks=pytest.mark.xfail(strict=True, reason="K-1052")),
+    "fused",
+    "amp",
 ])
 def test_layer_states_match_cpu(lunar, gpu, monkeypatch, fused_calls, build, kind):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())

@@ -568,7 +568,6 @@ def _llama_steps(ids, start=None, mixed=False, use_trainer=False):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-1052")
 @pytest.mark.parametrize("use_trainer", [False, True])
 @pytest.mark.parametrize("mixed", [False, True])
 def test_fused_swiglu(lunar, gpu, monkeypatch, use_trainer, mixed):
