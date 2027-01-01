@@ -1,6 +1,8 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core.backend import kernels
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
+from lunarlearn.core.tensor.utils import unbroadcast
 from lunarlearn.nn.transformer.utils.positional_encoding import _alibi_bias
 
 
@@ -56,15 +58,15 @@ class ScaledDotProductAttention(BaseLayer):
     def _softmax(self, scores):
         return ops.softmax(scores, axis=-1)
 
-    def _attend(self, Q, K, V, mask, bias):
-        scores = ops.matmul(Q, ops.transpose(K, (0, 1, 3, 2))) * (Q.shape[-1] ** -0.5)
+    def _scores_composite(self, product, scale, mask, bias):
+        scores = product * scale
         if bias is not None:
             scores = scores + bias
 
         # A local window can lie entirely beyond the last key when T > S.
         # An empty weighted sum is zero, but softmax has no maximum here.
-        if K.shape[2] == 0:
-            return ops.matmul(scores, V), scores
+        if product.shape[-1] == 0:
+            return scores
 
         if mask is not None:
             # Empty rows need finite logits to avoid -inf - (-inf) in softmax.
@@ -74,6 +76,40 @@ class ScaledDotProductAttention(BaseLayer):
         attn = self._softmax(scores)
         if mask is not None:
             attn = ops.where(mask, attn, 0.0)
+        return attn
+
+    def _scores(self, product, scale, mask, bias):
+        cls = type(self)
+        if (bias is not None or not product.data.size
+                or cls._softmax is not ScaledDotProductAttention._softmax
+                or cls._attend is not ScaledDotProductAttention._attend
+                or not kernels.usable(product.data, allow_half=True)):
+            return self._scores_composite(product, scale, mask, bias)
+
+        if mask is not None:
+            xp = ops._array_module(product, mask)
+            raw = mask.data if isinstance(mask, (Tensor, Parameter)) else mask
+            mask = ops._own_argument(raw, xp, ops._tracks_grad(product), dtype=bool)
+        # Round the visible weights once. Save full precision for the projection.
+        p = kernels.attention_scores(product.data, scale, mask)
+        out = Tensor._from_result(p, product.dtype)
+        out.is_leaf = False
+        out.grad_fn = "attention_scores"
+
+        def _backward(grad):
+            dx = kernels.attention_scores(p, scale, mask, grad.astype(product.dtype, copy=False))
+            product._accumulate_grad(unbroadcast(dx, product.shape))
+
+        def replay(value):
+            return self._scores_composite(value, scale, mask, None)
+
+        return ops._record_fusion(out, _backward, replay, product)
+
+    def _attend(self, Q, K, V, mask, bias):
+        product = ops.matmul(Q, ops.transpose(K, (0, 1, 3, 2)))
+        attn = self._scores(product, Q.shape[-1] ** -0.5, mask, bias)
+        if K.shape[2] == 0:
+            return ops.matmul(attn, V), attn
         attn = ops.dropout(attn, self.keep_prob, self.training)
         return ops.matmul(attn, V), attn
 

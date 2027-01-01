@@ -365,3 +365,67 @@ def swiglu(a, b, grad=None):
     """
     apply = _swiglu_kernel(a.dtype, grad is not None)
     return apply(a, b) if grad is None else apply(a, b, grad)
+
+
+# Scale and mask in one pass. Each reduction runs over keys only, so the
+# (batch, heads, queries, keys) mask may be broadcast from a smaller array.
+@cache
+def _attention_kernel(dtype, masked):
+    import cupy
+
+    compute = np.float64 if dtype == np.float64 else np.float32
+    zero, one, blocked = compute(0), compute(1), compute(-np.inf)
+
+    @cupy.fuse(kernel_name="lunarlearn_attention_logits")
+    def logits(x, scale, *mask):
+        z = x.astype(compute) * scale
+        return cupy.where(mask[0], z, blocked) if masked else z
+
+    @cupy.fuse(kernel_name="lunarlearn_attention_exp")
+    def shifted_exp(z, peak, *mask):
+        # An empty row has peak -inf. Exponentiate only the selected shifts.
+        shift = cupy.where(mask[0], z - peak, blocked) if masked else z - peak
+        return cupy.exp(shift)
+
+    @cupy.fuse(kernel_name="lunarlearn_attention_normalize")
+    def normalize(e, total, *mask):
+        p = e / cupy.where(total == zero, one, total)
+        return cupy.where(mask[0], p, zero) if masked else p
+
+    # Apply scale * (diag(p) - p p^T) without materializing the Jacobian.
+    @cupy.fuse(kernel_name="lunarlearn_attention_product")
+    def product(g, p, *mask):
+        gp = g * p
+        return cupy.where(mask[0], gp, zero) if masked else gp
+
+    @cupy.fuse(kernel_name="lunarlearn_attention_grad")
+    def project(g, p, dot, scale, *mask):
+        dx = scale * p * (g - dot)
+        return (cupy.where(mask[0], dx, zero) if masked else dx).astype(dtype)
+
+    return logits, shifted_exp, normalize, product, project
+
+
+def attention_scores(x, scale, mask, grad=None):
+    """Compute masked softmax(scale * x) or its vector-Jacobian product.
+
+    Args:
+        x (cupy.ndarray): Raw scores (..., keys) or saved probabilities for backward.
+        scale (float): Inverse square root of the head width.
+        mask (cupy.ndarray or None): Broadcastable boolean keep mask.
+        grad (cupy.ndarray, optional): Gradient of the weights, in the input dtype.
+
+    Returns:
+        cupy.ndarray: Probabilities in at least float32 or gradients in the
+        original dtype. Fully masked rows are zero in both directions.
+    """
+    dtype = x.dtype if grad is None else grad.dtype
+    scale = np.float64(scale) if dtype == np.float64 else np.float32(scale)
+    logits, shifted_exp, normalize, product, project = _attention_kernel(dtype, mask is not None)
+    keep = () if mask is None else (mask,)
+    if grad is not None:
+        dot = product(grad, x, *keep).sum(axis=-1, keepdims=True)
+        return project(grad, x, dot, scale, *keep)
+    z = logits(x, scale, *keep)
+    e = shifted_exp(z, z.max(axis=-1, keepdims=True), *keep)
+    return normalize(e, e.sum(axis=-1, keepdims=True), *keep)

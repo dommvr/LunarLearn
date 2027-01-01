@@ -13,11 +13,126 @@ from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, BatchNorm3D, Dense, G
 from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
 from lunarlearn.nn.optim.schedulers import CosineAnnealing
+from lunarlearn.nn.transformer.attention import FlashAttentionLike, ScaledDotProductAttention
 from lunarlearn.nn.transformer.feedforward import FeedForward, _swiglu
 from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 pytestmark = pytest.mark.gpu
+
+
+@pytest.mark.parametrize("kind", ["causal", "keys", None])
+@pytest.mark.parametrize("precision", ["float64", "float32", "float16", "amp"])
+def test_attention_scores(lunar, gpu, kind, precision):
+    lunar.use_gpu(warmup=False)
+    mixed = precision == "amp"
+    lunar.set_dtype("float64" if precision == "float64" else "float32")
+    lunar.set_mixed_precision(mixed)
+    dtype = "float32" if mixed else precision
+    half = mixed or dtype == "float16"
+    rng = np.random.default_rng(42)
+    arrays = [rng.normal(size=(2, 2, n, 4)).astype("float16" if half else dtype) for n in (4, 5, 5)]
+    # Generate logits of +/-1000 in one row without amplifying roundoff
+    # in dQ of unrelated queries that share the same keys.
+    arrays[0][0, 0, 0] = [2000, 0, 0, 0]
+    arrays[1][0, 0, :, 0] = [-1, 1, 0, 0, 0]
+    keep = None
+    if kind == "causal":
+        keep = np.tri(4, 5, dtype=bool)
+    elif kind == "keys":
+        keep = np.array([[1, 0, 1, 1, 0], [0, 0, 0, 0, 0]], dtype=bool)[:, None, None, :]
+    allowed = None if keep is None else torch.from_numpy(keep)
+    q, k, v = [to_torch(a.astype("float64"), requires_grad=True) for a in arrays]
+    target = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=allowed)
+    eye = torch.eye(5, dtype=q.dtype).expand(2, 2, 5, 5)
+    expected = torch.nn.functional.scaled_dot_product_attention(q, k, eye, attn_mask=allowed)
+    seed = rng.normal(size=expected.shape).astype("float16" if half else dtype)
+    expected.backward(to_torch(seed.astype("float64")))
+    for enabled in (False, True):
+        xs = [lunar.Tensor(a, dtype=dtype, requires_grad=True) for a in arrays]
+        mask = None if keep is None else lunar.Tensor(keep)
+        with lunar.custom_kernels(enabled), amp.autocast(enabled=mixed):
+            output, weights = ScaledDotProductAttention()(*xs, mask=mask)
+        if mask is not None:
+            mask.data.fill(1)
+        with lunar.custom_kernels(not enabled):
+            weights.backward(gpu.asarray(seed, dtype=weights.dtype))
+        actual = [output.data, weights.data, xs[0].grad, xs[1].grad]
+        if kind == "keys":
+            assert all(not a[1].any() for a in actual)
+        if not enabled:
+            plain = actual
+            continue
+        for result, old, ref in zip(actual, plain, [target, expected, q.grad, k.grad], strict=True):
+            assert result.dtype == old.dtype
+            tol = dict(rtol=0.01, atol=0.005) if half else {}
+            assert_close_torch(result, ref, **tol)
+            assert_close_torch(result, old, **tol)
+
+
+def test_attention_dispatch(lunar, gpu, monkeypatch):
+    class Custom(ScaledDotProductAttention):
+        def _attend(self, *args):
+            return super()._attend(*args)
+
+    lunar.use_gpu(warmup=False)
+    factory = kernels._attention_kernel
+    calls = []
+
+    def observe(*args):
+        assert allowed
+        calls.append(args)
+        return factory(*args)
+
+    monkeypatch.setattr(kernels, "_attention_kernel", observe)
+    allowed = False
+    x = lunar.Tensor(np.random.default_rng(7).normal(size=(1, 2, 3, 4)), requires_grad=True)
+    layer = ScaledDotProductAttention()
+    with lunar.custom_kernels(False):
+        out, _ = layer(x, x, x)
+        out.sum().backward()
+    x.grad = None
+    empty = x[:, :, :0]
+    layer(x, empty, empty)
+    for other in (FlashAttentionLike(), Custom()):
+        other(x, x, x)
+    for mode in ("relative", "alibi"):
+        ScaledDotProductAttention()(x, x, x, pos_mode=mode)
+    allowed = True
+    mask = gpu.tri(3, dtype=bool)
+    out, _ = layer(x, x, x, mask=mask)
+    assert len(calls) == 1
+    mask.fill(True)
+    with lunar.custom_kernels(False):
+        out.sum().backward(retain_graph=True)
+        assert len(calls) == 2
+        g, = lunar.autograd.grad(out.sum(), x, create_graph=True)
+        h, = lunar.autograd.grad(g.sum(), x)
+    tx = to_torch(x, requires_grad=True)
+    scores = (tx @ tx.transpose(-1, -2)) / 2
+    ref = scores.masked_fill(torch.ones(3, 3, dtype=torch.bool).triu(1), -torch.inf).softmax(-1) @ tx
+    first, = torch.autograd.grad(ref.sum(), tx, create_graph=True)
+    second, = torch.autograd.grad(first.sum(), tx)
+    assert_close_torch(x.grad, first)
+    assert_close_torch(g, first)
+    assert_close_torch(h, second)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64", "float16"])
+def test_attention_extreme_logits(lunar, gpu, dtype):
+    lunar.use_gpu(warmup=False)
+    scores = np.array([[-2000, 2000, 2000], [-2000, -2000, -2000]], dtype=dtype)
+    seed = np.array([[1, 2, -2], [3, -3, 0]], dtype=dtype)
+    tx = to_torch(scores.astype("float64"), requires_grad=True)
+    expected = (tx / 2).softmax(-1)
+    expected.backward(to_torch(seed.astype("float64")))
+    for enabled in (False, True):
+        x = lunar.Tensor(scores, dtype=dtype, requires_grad=True)
+        with lunar.custom_kernels(enabled):
+            p = ScaledDotProductAttention()._scores(x, 0.5, None, None)
+        p.backward(gpu.asarray(seed))
+        assert_close_torch(p, expected.detach().numpy().astype(dtype))
+        assert_close_torch(x.grad, tx.grad.numpy().astype(dtype))
 
 
 def _torch_rotary(x):
