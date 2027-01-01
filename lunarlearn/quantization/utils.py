@@ -171,6 +171,8 @@ def fake_quantize_8bit(tensor: Tensor, scale: float, zero_point: float) -> Tenso
     With z = round(zero_point) and q = round(x/scale) + z (ties to even),
     return scale * (clip(q, 0, 255) - z) in the input shape and dtype.
     The STE adds dy to dx only where the unclipped q is in [0, 255].
+    NaN stays NaN and receives no gradient, so an error in the input stays visible.
+    PyTorch returns the lower limit of the range, -scale * z, instead.
 
     Raises:
         ValueError: If scale is not positive and finite or z is outside [0, 255].

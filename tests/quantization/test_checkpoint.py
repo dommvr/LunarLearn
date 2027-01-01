@@ -63,7 +63,6 @@ def assert_active_block_size(weight, block_size):
     lambda: quantization_autocast(enabled=False),
 ], ids=["outside", "other block size", "disabled"])
 @pytest.mark.parametrize("block_size", [3, 64])
-@pytest.mark.xfail(strict=True, reason="K-1051")
 def test_quantized_model_with_checkpoint_block(device, block_size, backward_scope):
     def direct(net, x):
         return QuantizedModel(net, block_size=block_size)(x)
@@ -74,13 +73,11 @@ def test_quantized_model_with_checkpoint_block(device, block_size, backward_scop
     assert_same(run_pass(segment, backward_scope), run_pass(direct))
 
 
-@pytest.mark.xfail(strict=True, reason="K-1051")
 def test_plain_forward_ignores_quantization_at_backward(device):
     actual = run_pass(checkpoint, lambda: quantization_autocast(block_size=3))
     assert_same(actual, run_pass(lambda net, x: net(x)))
 
 
-@pytest.mark.xfail(strict=True, reason="K-1051")
 def test_nested_segment_with_disabled_quantization(device):
     def forward(call):
         def block(net, x):
@@ -121,7 +118,6 @@ def test_replay_leaves_callers_quantization(device, active, fails):
     assert_active_block_size(net.first.weight, None)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1051")
 def test_second_order_through_segment(device):
     def run(call):
         net, x = Net(), make_input()

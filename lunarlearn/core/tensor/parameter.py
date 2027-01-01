@@ -1,8 +1,33 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 
 from .tensor import Tensor, _check_state_array, _check_state_shape, _copy_state_grad
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
+
+
+# Function applied to every compute copy, or None. Quantization sets it, so core does not import
+# quantization. checkpoint records it, because backward may run after the scope has ended.
+_compute_transform = ContextVar("compute_transform", default=None)
+
+
+@contextmanager
+def _transform_compute(transform):
+    """Apply `transform` to the results of Parameter.to_compute() inside this scope.
+
+    Only the innermost scope counts. The setting is local to the current thread or task.
+
+    Args:
+        transform (callable or None): Map a compute Tensor to a Tensor of the same shape
+            and dtype. None leaves the copies unchanged, even inside another scope.
+    """
+    token = _compute_transform.set(transform)
+    try:
+        yield
+    finally:
+        _compute_transform.reset(token)
 
 
 def _check_real(data):
@@ -274,10 +299,12 @@ class Parameter(Stateful):
         casting. Backward accumulates gradients from unfrozen copies into
         `master.grad` in the master dtype. A frozen weight is constant for
         this forward. Inputs and independently trainable normalization
-        parameters can still receive gradients.
+        parameters can still receive gradients. Inside an active quantization scope
+        the copy is quantized last, after normalization and casting.
 
         Returns:
-            Tensor: Compute weights with the master's shape, after optional normalization.
+            Tensor: Compute weights with the master's shape, after optional normalization
+                and quantization.
         """
         if self.normalization is None:
             self.compute = self._compute_copy()
@@ -292,6 +319,9 @@ class Parameter(Stateful):
                 dtype = amp.STATE.compute_dtype
                 self.compute = self.compute.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
 
+        transform = _compute_transform.get()
+        if transform is not None:
+            self.compute = transform(self.compute)
         self._share_activation_hooks()
         return self.compute
 

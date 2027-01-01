@@ -8,7 +8,7 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.backend import kernels
 from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs, _gradient_root
-from .parameter import Parameter
+from .parameter import Parameter, _compute_transform, _transform_compute
 
 
 def ensure_tensor(obj, dtype=None, like=None, device=None):
@@ -492,8 +492,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     The gradient is correct only if recomputation repeats the forward pass. For y = x * r
     with a random r, dy/dx = r, so a new draw would give the derivative of another function.
-    Recomputation uses the device, precision, kernel and `autocast` settings of the forward pass,
-    wherever `backward()` is called. Draws from `np.random` are repeated
+    Recomputation uses the device, precision, kernel, `autocast` and weight quantization settings
+    of the forward pass, wherever `backward()` is called. Draws from `np.random` are repeated
     from a saved state. Draws from `cupy.random` are copied to host memory, e.g. 8 bytes per
     element of a dropout mask. Recording starts when LunarLearn first uses the GPU, including
     through a captured tensor, transfer or device scope. If CuPy is already seeded, recording
@@ -575,6 +575,7 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     from .ops import _suppress_activation_hooks
 
     autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
+    compute_transform = _compute_transform.get()
     settings = _backend_settings()
     recording = _record_rng() if preserve_rng_state else nullcontext()
     # During outer replay, an inner checkpoint sees only the remaining calls.
@@ -626,7 +627,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                     for t in frozen:
                         t.requires_grad = True
                     with (_replay_backend(settings), _replay_rng(recorded_rng),
-                          _replay_autocast(*autocast_settings), _suppress_activation_hooks(False)):
+                          _replay_autocast(*autocast_settings), _transform_compute(compute_transform),
+                          _suppress_activation_hooks(False)):
                         re_out, re_inputs, replay, _ = _checkpoint_forward(scope, fn, args, kwargs, penalty_layers)
                     if not isinstance(re_out, Tensor):
                         raise TypeError("Recomputed output must be a Tensor.")
