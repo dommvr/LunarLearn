@@ -370,7 +370,6 @@ class _Replay:
     """Recomputed outputs shared by the live derivatives of one segment."""
 
     outputs: tuple
-    boundary: set
 
     def seeds(self, grad):
         if len(self.outputs) == 1:
@@ -382,12 +381,7 @@ class _CheckpointSegment(Tensor):
     """Expose a live replay to the outer pass so each hook sees the full sum."""
 
     def _live_replay(self):
-        replay = self._replay_ref() if self._replay_ref else None
-        # A frozen input's branch may have been computed entirely as constants.
-        # Freezing more inputs is safe, but unfreezing one needs a fresh graph.
-        if replay is not None and any(t.requires_grad and t not in replay.boundary for t in self._boundary):
-            return None
-        return replay
+        return self._replay_ref() if self._replay_ref else None
 
     @property
     def _prev(self):
@@ -523,8 +517,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     saves no memory over an ordinary call and still pays for the second forward.
     Live derivatives share this replay. A later pass adds contributions through
     the output and through its derivatives before running each gradient hook.
-    Unfreezing an input omitted from the replay forces a new replay, so a nonlinear
-    hook on an intermediate receives contributions from the two graphs separately.
+    Replay rebuilds every path tracked in the original forward, even if an input
+    has since been frozen. This can retain extra intermediates during replay.
+    Each backward pass uses the current input flags to decide which gradients to compute.
     Compute gradients with create_graph=True outside checkpoint, never inside `fn`.
 
     Args:
@@ -623,20 +618,29 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
             with backend.enabled_grad():
                 # A differentiable pass suppresses hooks and AMP casts in its rules,
                 # but the repeated forward needs both, like the original one.
-                with (_replay_backend(settings), _replay_rng(recorded_rng),
-                      _replay_autocast(*autocast_settings), _suppress_activation_hooks(False)):
-                    re_out, re_inputs, replay, _ = _checkpoint_forward(scope, fn, args, kwargs, penalty_layers)
-                if not isinstance(re_out, Tensor):
-                    raise TypeError("Recomputed output must be a Tensor.")
-                if re_out.shape != output_shape:
-                    raise RuntimeError(
-                        f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
-                    )
-                if tuple(layer for layer, _ in replay) != penalty_layers:
-                    raise RuntimeError("Checkpoint recomputation changed the activity penalties.")
-                boundary = {t for t in inputs if t.requires_grad}
-                if set(re_inputs) != boundary:
-                    raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+                frozen = [t for t in inputs if not t.requires_grad]
+                boundary = set(inputs)
+                try:
+                    # Preserve paths such as w -> w² in d(x²w²)/dx, even when w
+                    # is frozen now and only unfrozen for a later derivative.
+                    for t in frozen:
+                        t.requires_grad = True
+                    with (_replay_backend(settings), _replay_rng(recorded_rng),
+                          _replay_autocast(*autocast_settings), _suppress_activation_hooks(False)):
+                        re_out, re_inputs, replay, _ = _checkpoint_forward(scope, fn, args, kwargs, penalty_layers)
+                    if not isinstance(re_out, Tensor):
+                        raise TypeError("Recomputed output must be a Tensor.")
+                    if re_out.shape != output_shape:
+                        raise RuntimeError(
+                            f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
+                        )
+                    if tuple(layer for layer, _ in replay) != penalty_layers:
+                        raise RuntimeError("Checkpoint recomputation changed the activity penalties.")
+                    if set(re_inputs) != boundary:
+                        raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+                finally:
+                    for t in frozen:
+                        t.requires_grad = False
                 options = {"create_graph": create_graph, "replays": replays}
                 if needed is not None:
                     # Follow only the paths to the requested inputs. An operation without
@@ -651,7 +655,7 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                     contributions = {}
                 keep_graph = create_graph
                 if create_graph:
-                    return contributions.items(), _Replay(outputs, boundary)
+                    return contributions.items(), _Replay(outputs)
                 return contributions.items()
         finally:
             # Ordinary and failed passes release even side results retained by fn.

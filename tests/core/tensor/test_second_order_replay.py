@@ -452,3 +452,89 @@ def test_toggle_inputs_between_differentiable_passes(lunar, ops_backend, nested)
         assert_close_torch(actual, [expected])
     assert_close_torch(dx, [36.])
     assert_close_torch(dz, [10.])
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("activity", [False, True])
+@pytest.mark.parametrize("mode", ["backward", "grad", "loss"])
+def test_unfreeze_path_through_derivative(lunar, ops_backend, nested, activity, mode):
+    def run(call):
+        x = lunar.Tensor([[2.]], requires_grad=True)
+        w = lunar.Tensor([[3.]], requires_grad=True)
+        if activity:
+            layer = Dense(1, bias=False)
+            layer.initialize((1,))
+            layer.W.data[...] = 1
+            layer.activity_regularizer = Activity(0.5, mode="l2")
+
+        def segment(v):
+            y = v * v * (w * w)
+            return layer(y) if activity else y
+
+        fn = (lambda v: call(segment, v)) if nested else segment
+        y = call(fn, x)
+        if activity:
+            y = y + layer.pop_activity_penalties()[0]
+        w.requires_grad = False
+        dx, = lunar.autograd.grad(y, x, create_graph=True)
+        assert not w.requires_grad
+        w.requires_grad = True
+        if mode == "grad":
+            return lunar.autograd.grad(dx, w)[0]
+        (dx * dx + y if mode == "loss" else dx).backward()
+        return w.grad
+
+    # z = x²w², y = z or z + z²/2. At (2, 3), z = zx = 36 and zw = zxw = 24.
+    slope = 37 if activity else 1
+    dxw = 24 * slope + (36 * 24 if activity else 0)
+    expected = 2 * (36 * slope) * dxw + 24 * slope if mode == "loss" else dxw
+    direct = run(lambda fn, v: fn(v))
+    actual = run(checkpoint)
+    assert actual is not None
+    assert_close_torch(actual, direct)
+    assert_close_torch(actual, [[expected]])
+
+
+def test_unfreeze_keeps_one_hook_sum(lunar, ops_backend):
+    x = lunar.Tensor([2.], requires_grad=True)
+    w = lunar.Tensor([3.], requires_grad=True)
+    calls = []
+
+    def segment(v):
+        h = w * w
+        h.register_grad_hook(lambda g: calls.append(g) or g * g)
+        return v * v * h
+
+    y = checkpoint(segment, x)
+    w.requires_grad = False
+    dx, = lunar.autograd.grad(y, x, create_graph=True)
+    w.requires_grad = True
+    (dx + y).backward()
+    # d(dx + y)/dh = 2x + x². The hook squares the sum before multiplying by 2w.
+    assert len(calls) == 1
+    assert_close_torch(calls[0], [8.])
+    assert_close_torch(w.grad, [384.])
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_restore_frozen_inputs_after_replay(lunar, ops_backend, fail):
+    x, w, z = (lunar.Tensor([v], requires_grad=True) for v in (2., 3., 5.))
+    flags = []
+
+    def segment(v):
+        flags.append((w.requires_grad, z.requires_grad))
+        if fail and len(flags) > 1:
+            raise ValueError("failed replay")
+        return v * (w * w + z)
+
+    y = checkpoint(segment, x)
+    w.requires_grad = z.requires_grad = False
+    if fail:
+        with pytest.raises(ValueError, match="failed replay"):
+            y.backward()
+    else:
+        y.backward()
+        assert_close_torch(x.grad, [14.])
+    assert x.requires_grad and not w.requires_grad and not z.requires_grad
+    assert w.grad is z.grad is None
+    assert flags == [(True, True)] * 2
