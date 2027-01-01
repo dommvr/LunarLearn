@@ -14,9 +14,53 @@ Ostatnia aktualizacja 2027-01-01 — F8.10 E, sesja 4. Plan zrealizowany, K-1027
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.10-C** po sesji 4 (przegląd końcowy całego zadania). F8.7 zamknięte po przeglądzie końcowym. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.13** (kwantyzacja, typ T). F8.10 zamknięte po przeglądzie końcowym (2027-01-01). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatni check.py full** F8.10 E4, `1146a15 (clean)`, i5-4460, GTX 1060. CPU 23 195, wolne CPU 159, GPU bez `slow` 14 012 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 560 s. Ostatnie pełne `pytest -m gpu` na RTX 4090: F8.7 E6, `759649c (clean)`, 14 007 passed. |
+| Testy | **Ostatni check.py full** F8.10-C, `63c9370 + uncommitted changes` (tylko nowe testy), i5-4460, GTX 1060. CPU 23 197, wolne CPU 159, GPU bez `slow` 14 016 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 918 s. Ostatnie pełne `pytest -m gpu` na RTX 4090: F8.7 E6, `759649c (clean)`, 14 007 passed. |
+
+### Przegląd F8.10-C, sesja 4 i całe zadanie (2027-01-01)
+
+Claude Code. Zakres: `7eb2315`, `1146a15`, `63c9370` (Codex) i kryterium ukończenia planu. Sesję 3 pisał Claude Code, a sprawdził Codex (`4dae977`). Intel Core i5-4460, GTX 1060, bez poda. **Bez uwag poważnych. Jedna drobna (K-1041, Z-329, czeka na decyzję).** Kryterium z §1 planu jest spełnione, K-1027 pozostaje zamknięte. Biblioteka i dotychczasowe testy bez zmian.
+
+**Losowe grafy**, float64, 47 wzorców operacji z zakresu (też normalizacje, GELU i swish), segmenty zagnieżdżone do 3 poziomów, `63c9370 (clean)`.
+
+| Seria | Grafy CPU | Grafy GTX 1060 | Segment wobec przebiegu bez segmentu | Wobec torch |
+|---|---:|---:|---|---|
+| Bez zmian `requires_grad`, do trzeciego rzędu | 60 | 10 | 0 niezgodnych, maks. 5,0e−15 | 0 niezgodnych, maks. 3,6e−12 |
+| Zamrażanie i odmrażanie | 195 | 14 | 0 niezgodnych, maks. 1,6e−15 | różnice opisane niżej |
+| To samo z nieliniowymi hookami | 90 | 10 | 0 niezgodnych, ta sama liczba wywołań hooków | jak wyżej |
+
+- Na GTX 1060 kernele włączone i wyłączone dają ten sam wynik (maks. 8,4e−16). H·v wobec różnic centralnych (krok 1e−5, 70 grafów): maks. 5,0e−8.
+- Po zmianie `requires_grad` torch i LunarLearn różnią się też bez segmentu, bo ich pochodne mają inną budowę. Próba 70 grafów, 636 tablic, porównanie z pochodną bez zamrażania: w 12 pełny jest tylko LunarLearn, w 1 tylko torch (K-1041), w 8 żaden.
+- Przypadki brzegowe kroku 12e zgodne z przebiegiem bez segmentu: wynik będący zamrożonym wejściem, wszystkie wejścia zamrożone, hook na samym wejściu, `inv` za zamrożonym wejściem, zwolnienie powtórzenia bez GC. Zmiana `Parameter.frozen` po forwardzie i wejście śledzone dopiero po forwardzie nadal dają `RuntimeError`.
+- Dziesięć operacji spoza zakresu (osiem z listy D8, `unary_op`, `elementwise_op`) zgłasza `NotImplementedError` z nazwą w `grad` i `backward`, w segmencie i poza nim.
+
+**Zakres, testy i opisy.** Krok 12e zmienia tylko `utils.py`, krok 13 tylko testy. Oczekiwane wartości pochodzą z torch, wzoru albo przebiegu bez segmentu. Opisy commitów i §7 planu są zgodne z kodem.
+
+**Dopisane testy.** `mutate.py --gpu` wykrył 15 z 19 uszkodzeń, w tym 5/5 w obsłudze segmentu. Trzy kolejne wykrywają nowe testy:
+
+| Uszkodzenie, wcześniej niewykryte | Nowy test |
+|---|---|
+| Reguła sigmoidu `y(1 − y)`, która gubi ogon | `test_second_order_edges.py::test_sigmoid_tail` |
+| Powtórzenie swish w float16 (1000 · 100 przekracza zakres) | `test_second_order_fusions.py::test_half_gate_keeps_large_products[swish]` |
+| Powtórzenie SwiGLU w float16 | `…[swiglu]` |
+
+Czwarte, powtórzenie fuzji bez `autocast` z forwardu, zostaje niewykryte. Z analizy kodu: silnik i tak wyłącza wtedy rzutowanie, więc obliczenie idzie w typie źródła, a różnicą są zaokrąglenia. Testy AMP przechodzą w swoich tolerancjach.
+
+**Zwykły krok.** `compare.py`, `63c9370`, M1–M3 quick z benchmarku `1bfc102` (forward, strata, backward i krok SGD, bez Adama), 8 procesów na wersję, dwie serie, zmiana mediany w procentach. Gwiazdka oznacza `clear`. **Brak potwierdzonego przekroczenia 3%, także łącznie, więc małe przyrosty się nie sumują.**
+
+| Baza, urządzenie, kernele | M1 | M2 | M3 | 100 mnożeń |
+|---|---|---|---|---|
+| `1bfc102`, CPU | +0,6 / +3,0 | −2,5\* / −3,2 | −6,8\* / −7,9\* | −16,6\* / −16,9\* |
+| `1bfc102`, GTX 1060, wyłączone | −0,9 / −1,5 | −3,1 / +0,4 | −3,9\* / +4,1 | −5,7\* / −1,6 |
+| `1bfc102`, GTX 1060, włączone | −0,2 / +7,3 | +1,9 / +4,3 | −14,9\* / −21,1\* | −1,8 / +8,7 |
+| `4f27175`, CPU | −5,0 / −8,3 | −0,9 / +4,5 | +0,4 / −10,8\* | +1,2 / −2,3 |
+| `4f27175`, GTX 1060, włączone | +0,4 / −3,2 | −2,6 / +2,8 | −5,3 / +6,6 | +0,2 / +6,5 |
+
+- Druga seria ma wyraźnie większy rozrzut (M1 na CPU 4,9 → 8,0 ms dla tej samej wersji), więc komputer był wtedy obciążony. Żaden wzrost nie jest `clear`.
+- Bitowo: CPU identyczne z `1bfc102` i `4f27175`. GTX 1060: M1 i M2 identyczne, M3 identyczne z `4f27175` oraz z `1bfc102` bez kerneli (różne tokeny, bo przy powtórzonych atomowe dodawanie nie jest powtarzalne). Z kernelami wobec `1bfc102` znana różnica z F8.7, 448 z 2080 logitów, maks. 4,77e−7.
+
+**Kroki odłożone (D-275).** Brak. `F8.10-kandydat-krok-4` (`e1f14b7`) to wdrożona już kopia, nic od niej nie zależy.
 
 ### F8.10 E, sesja 4, kroki 12e, 13 i 14 (2027-01-01)
 
@@ -2575,6 +2619,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- **F8.10 E4, krok 14**, `check.py full`, `1146a15 (clean)`, i5-4460 i GTX 1060. CPU 23 195, wolne CPU 159, GPU 14 012 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 560 s.
 - **F8.10 E4, krok 12e**, `check.py full`, `4f27175 + uncommitted changes` (`7eb2315`), i5-4460 i GTX 1060. CPU 23 194, wolne CPU 159, GPU 14 008 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 475 s.
 - **F8.7-C**, `check.py full --sequential`, `4c14cda + uncommitted changes` (tylko nowe testy), i5-4460, GTX 1060. CPU 23 179, wolne CPU 159, GPU bez `slow` 13 993 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 633 s.
 
@@ -3268,6 +3313,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1038 | naprawione w F8.11d (`ec72bca`, D-289) | `nn/regularizers/information_bottleneck.py` (`_model_loss`) | F8.11c, CPU, `46288f6 + uncommitted changes`. Ten sam wzorzec co K-1035, dla kary utajonej. Samo globalne `InformationBottleneck` po cichu pomija kary z `layer.regularizer` i `param.regularizer`, bo jego `_model_loss` zwraca tylko KL. Sonda: mu = logvar = 0, L2(1.0) na `Dense(2)`, `InformationBottleneck(1.0)(net)` daje 0,0, a `CompositeRegularizer([InformationBottleneck(1.0)])(net)` 0,697. Poza zakresem F8.11c, którego prompt zostawia globalne działanie tej kary bez zmian. |
 | K-1039 | naprawione w F8.11e (`986235e`, D-290) | `nn/module.py` (`_named_state_items`, `_StateLoad`) | F8.11d, CPU, `2b462b0 + uncommitted changes`, drobne. Tensor przypisany w `forward` jako atrybut modelu, np. `self.mu` i `self.logvar`, których wymaga `InformationBottleneck`, trafia do `state_dict` jak bufor. Sonda z `self.mu = Dense(2)(x)`: wczytanie do nowego modelu przed pierwszym forward daje `KeyError: Unexpected keys: ['mu']`, a do modelu po partii innego rozmiaru `ValueError: Cannot load 'mu.data': expected shape (2, 2), got (1, 2)`. Obejście dla pierwszego przypadku: `self.mu = self.logvar = None` w `__init__`. PyTorch nie zapisuje zwykłych tensorów. |
 | K-1040 | naprawione w F8.12b (D-292, po `bc3f2ec`) | `nn/gans/utils.py:92–95` (`_input_gradient`) | F8.12-C, GTX 1060, biblioteka z `74bc2cd`, drobne. Z AMP i domyślnym skalerem `GAN.step` zwraca `d_loss = inf`, choć strata jest skończona: Wasserstein, MLP, N = 64, 35 ze 120 kroków dla R1 i tyle samo dla WGAN-GP, bez kary 0. Przyczyna: kara skaluje sumę ocen, więc ziarno pochodnej w float16 to S, a nie S/N jak w średniej stracie, i przy S = 65536 zawsze się przepełnia. Trening nie psuje się: krok jest pomijany, S maleje, wagi są skończone, a liczba wykonanych kroków D (85/120) jest taka sama bez kary. Docstring `step` nie wspomina o `inf`. |
+| K-1041 | otwarte | `nn/layers/_normalization.py:8` (`_normalization_rules`), `core/tensor/ops.py:309` (`_composite_rule`) | F8.10-C, CPU i GTX 1060, `63c9370`, drobne. Liść z podany wprost do RMSNorm lub LayerNorm i zamrożony tylko na czas pierwszej pochodnej po wagach: `z.requires_grad=False`, `g=grad(y, W, create_graph=True)`, `z.requires_grad=True`. Wynik g nie zna drogi do z, więc strata g²+y po cichu dostaje tylko część gradientu z. Przyczyna: reguła liczy statystyki od nowa, gdy z jest stałą, a ta sama normalizacja złożona z operacji elementarnych pamięta je z forwardu. Torch: `F.layer_norm` ma to samo ograniczenie, `F.rms_norm` nie. Gdy z jest wynikiem operacji, gradient jest poprawny. Tak samo zachowuje się prywatne `_swiglu` z kernelem przy bramce będącej liściem, ale `FeedForward` nigdy jej tak nie podaje. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -3351,3 +3397,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-326 | 2026-12-31 | F8.11d, Claude Code | **K-1039**, niepilna. Rekomendacja: tensory z grafem (nie liście), przypisane w `forward`, pomijać w `state_dict`, a stare pliki z takim wpisem wczytywać dalej. Zmienia to format stanu (D-123), więc osobne T+N. Wariant (b): opisać `self.mu = self.logvar = None` w docstringu `InformationBottleneck` i zostawić ograniczenie rozmiaru partii. | przyjęta (właściciel, 2026-12-31, D-290), z węższą regułą → F8.11e, wykonane |
 | Z-327 | 2027-01-01 | F8.12-C, Claude Code | **K-1040**, niepilna, małe T+N w `nn/gans/utils.py`. Rekomendacja: różniczkować `scale_loss(suma/N)` i po `unscale` pomnożyć przez N. Prototyp: `inf` 0/120 zamiast 35/120, tyle samo kroków D. Wariant (b): opisać `inf` przy pominiętym kroku w docstringu. Osobno, także bez kary: skaler (wzrost co 5 dobrych kroków) pomija w tym przykładzie 35 ze 120 kroków D, bo S wraca do 65536. Można rozważyć rzadszy wzrost w F8.15. | przyjęta (właściciel, 2027-01-01, D-292) → F8.12b wykonane, częstość wzrostu skali → F8.15 |
 | Z-328 | 2027-01-01 | F8.12-C, Claude Code | **R1 z każdą stratą**, niepilna. D-291 wymaga `wasserstein` dla obu kar, a Mescheder i in. (2018) badają R1 ze stratą `vanilla`. Sonda F8.12-C potwierdza zgodność wszystkich czterech strat z torch. Propozycja: zostawić ograniczenie tylko dla `standard` albo znieść je całkiem. Wymaga zmiany `test_non_wasserstein_penalty` i `test_penalty_enabled_later`, więc decyzji właściciela. | przyjęta (właściciel, 2027-01-01, D-292) → F8.12b wykonane, ograniczenie zostaje tylko dla `standard` |
+| Z-329 | 2027-01-01 | F8.10-C, Claude Code | **K-1041**, niepilna. Rekomendacja: nie zmieniać kodu, tylko dopisać w docstringu `autograd.grad`, że `requires_grad` wejść nie należy zmieniać między forwardem a pochodną z grafem, przy okazji innego zadania. Biblioteka tego nie robi (D-284), a torch ma podobne ograniczenie. Wariant (b): na czas reguły włączać śledzenie rodziców, jak krok 12e w `checkpoint`. To małe T+N, ale zmienia rdzeń i budowę grafu drugiego rzędu. | do decyzji |

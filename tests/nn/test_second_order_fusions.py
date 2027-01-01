@@ -7,8 +7,10 @@ from torch.nn import functional as F
 
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor, autograd
+from lunarlearn.nn.activations.activations import swish
 from lunarlearn.nn.transformer import EncoderBlock
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
+from lunarlearn.nn.transformer.feedforward import _swiglu
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.test_second_order_models import _check_hvp, _reference_inputs
 
@@ -95,3 +97,25 @@ def _check_rotary_block(x, block, out):
     gated = F.silu(F.linear(h, refs[ff.dense1.W])) * F.linear(h, refs[ff.dense3.W])
     target = residual + F.linear(gated, refs[ff.dense2.W])
     _check_hvp(out, target, xs, txs)
+
+
+@pytest.mark.parametrize("fused,reference,values", [
+    pytest.param(swish, F.silu, [[-100., -3., 2.5, 100.]], id="swish"),
+    pytest.param(_swiglu, lambda a, b: F.silu(a) * b, [[-6., -3., 2.], [100., 100., 20.]], id="swiglu"),
+])
+def test_half_gate_keeps_large_products(lunar, gpu, fused, reference, values):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # The derivative along the gate multiplies the seed 1000 by values up to 100. This
+    # exceeds 65504, the float16 limit, before the small slope makes it finite again.
+    xs = [Tensor(v, dtype="float16", requires_grad=True) for v in values]
+    refs = [torch.tensor(v, dtype=torch.float64, requires_grad=True) for v in values]
+    y, target = fused(*xs), reference(*refs)
+    assert callable(y._tensor_rules)  # the fused node, not its composite
+    first = autograd.grad(y, xs, gpu.full(y.shape, 1000, dtype="float16"), create_graph=True)
+    expected = torch.autograd.grad(target, refs, torch.full_like(target, 1000), create_graph=True)
+    second = autograd.grad(first[0].sum(), xs)
+    curve = torch.autograd.grad(expected[0].sum(), refs)
+    for actual, ref in zip((*first, *second), (*expected, *curve), strict=True):
+        # Results are rounded to float16, whose epsilon is about 1e-3.
+        assert_close_torch(actual, ref.detach(), rtol=4e-3, atol=1e-3)

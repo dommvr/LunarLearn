@@ -185,3 +185,16 @@ def test_focal_derivatives_of_huge_logits(lunar, ops_backend, dtype, size):
     second, = lunar.autograd.grad(first.sum(), x)
     assert_close_torch(first, [-1., 1.])
     assert_close_torch(second, [0., 0.])
+
+
+@pytest.mark.parametrize("dtype,rtol", [("float32", 1e-5), ("float64", 1e-12)])
+def test_sigmoid_tail(lunar, ops_backend, dtype, rtol):
+    # f' = sigmoid(x) sigmoid(-x) and f'' = f' (1 - 2 sigmoid(x)). For x = 40 they are about
+    # exp(-40) and -exp(-40), while y (1 - y) would round to zero.
+    lunar.set_dtype(dtype)
+    first, second = _two_orders(lunar, lunar.ops.sigmoid, [-40., 40.])
+    z = np.exp(-40.)
+    slope = z / (1 + z) ** 2
+    curve = slope * (1 - z) / (1 + z)
+    assert_close_torch(first, np.array([slope, slope], dtype=dtype), rtol=rtol, atol=0)
+    assert_close_torch(second, np.array([curve, -curve], dtype=dtype), rtol=rtol, atol=0)
