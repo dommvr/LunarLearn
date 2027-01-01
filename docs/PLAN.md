@@ -171,10 +171,13 @@ Kiedy odejść od domyślnego effortu:
 - **T+N** (jedna sesja, dwa commity) sprawdza się przy poprawkach do ok. 6 K z gotową wyrocznią, zwykle po przeglądzie C. Przegląd C po takim
   zadaniu poza rdzeniem jest opcjonalny (D-129).
   Wyjątek: T+N, które zmienia rdzeń albo `Trainer`, ma przegląd zalecany. F4.8a miało opcjonalny, nikt go nie zrobił, a K-656 wyszedł dopiero w F4.11 (D-141).
+- **Funkcja połączona z `Trainer`** (D-300). Prompt takiego zadania podaje listę kombinacji, które muszą mieć test: AMP z pominiętym krokiem, akumulacja, kary partii i kary warstw,
+  brak walidacji, wznowienie i zapis stanu, wyjątek w epoce. W F8.11 takiej listy nie było i powstały cztery dodatkowe zadania (F8.11b–e).
+- **[PLAN] w rdzeniu:** przegląd C po każdej sesji E, effort xhigh. W F8.7 i F8.10 przeglądy znajdowały błędy w kolejnych sesjach (K-1003, K-1013–K-1027).
 - Agent nie jest sztywny: gdy skończy się limit jednego narzędzia, zadanie może wziąć drugi agent —
   zasady w AGENTS.md są wspólne. Wyjątek: etap P zostaw Claude Code (tryb planowania).
 
-Zadania faz szkicowych (F9 i F10) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
+Zadania fazy szkicowej (F10) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
 
 ---
 
@@ -775,37 +778,100 @@ Druga część (Z-332, D-299): `BPETokenizer.encode` pamięta zakodowane kawałk
 
 **F8.15 — punkt kontrolny F8** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, L3 nowych treningów (Faster R-CNN, TinyStories, kary GAN), zamknięcie K-1052 (F8.14a), pomiar kerneli na tym samym typie hosta co punkt odniesienia F8.7, przyczyna K-1012 (M3 po M2 w jednym procesie `benchmark.py` ok. 3× wolniejszy na GTX 1060, Z-312), rozpisanie F9.
 
-T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Wczytywanie gotowych wag jest od D-262 w szkicu F9. Jeśli F8.15 wybierze w nim T5, T5 według publikacji staje się zadaniem przed wczytaniem jego wag. Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
+T5 według publikacji (Z-268, D-224): **nie wchodzi do planu** (D-300 pkt 3). Opisane odstępstwa w docstringu zostają, bo gotowych wag T5 biblioteka nie wczytuje.
 
-### F9 — Nowe warstwy, ML i narzędzia  *(szkic)*
+### F9 — Nowe warstwy, ML i narzędzia
 
-Funkcje z backlogu STATUS.md §7, które nie zależą od rdzenia F8 (Z-297, D-249), oraz funkcje dopisane przez właściciela 2026-12-29 (D-262). Każda jako zadanie F (TDD) albo T+N. Rozpisze je punkt kontrolny F8.15.
-- `DropConnect`: maska na wagach zamiast na aktywacjach. Wyrocznia: ta sama maska z tym samym ziarnem w NumPy.
-- `Crop2D`: wycinek przestrzenny jako warstwa. Wyrocznia: wycinek NumPy i gradient numeryczny.
-- ConvLSTM 1D i 3D na wzór `ConvLSTM` i `ConvLSTMCell` (dziś tylko 2D, F7.17).
-- Klasa `GradientChecker` (K-018): publiczny odpowiednik pomocnika testów `check_grad` dla użytkownika biblioteki.
-- Hooki obliczeń (compute hooks) i szybsze `zero_grad()`.
-- Łańcuchy Markowa i HMM w `ml`: forward-backward, Viterbi, Baum-Welch. Wyrocznia: pełne wyliczenie po wszystkich ścieżkach na małych przykładach.
-- Zmiana `epsilon` → `eps` (zmiana publicznego API, decyzja właściciela przed zadaniem).
+Zadania w kolejności wykonania, rozpisane w punkcie kontrolnym F8.15 (D-300). „T+N” to jedna sesja i dwa commity. Zakres pochodzi z backlogu STATUS.md §7 i z D-262. Wyniki F8.15 (sonda F9, pomiary, przyczyna K-1012) opisuje STATUS.md („Punkt kontrolny F8 (F8.15)”).
+Pod RTX 4090 ma tylko F9.13. Pozostałe zadania liczą na CPU i GTX 1060.
 
-Dopisane przez właściciela (D-262):
-- **Interpretowalność:** mapy istotności (gradient wejścia, SmoothGrad), Integrated Gradients i Grad-CAM. Wystarczą zwykły backward i hooki aktywacji, bez pochodnych 2. rzędu.
-  Wyrocznia: ten sam wzór w pętli torch na tych samych wagach, aksjomat zupełności Integrated Gradients (suma atrybucji ≈ f(x) − f(baseline), błąd maleje z liczbą kroków), Grad-CAM wobec ręcznego wyliczenia na małej sieci splotowej. Miejsce kodu ustala F8.15 (propozycja: `train/interpret/`).
-- **VAE** w `train/models` obok DDPM: koder z głowicami μ i log σ², reparametryzacja, ELBO. Wyrocznia: KL w postaci zamkniętej wobec wzoru i `torch.distributions.kl_divergence`, gradient przez reparametryzację wobec torch i gradientu numerycznego, L3 na MNIST albo danych syntetycznych (np. strata rekonstrukcji i próbki z rozkładu a priori).
-- **Wczytywanie gotowych wag** (zmienia D-010 dla wybranych modeli). Własny czytnik `safetensors` w NumPy (nagłówek JSON i surowy bufor, bez nowej zależności) i mapowanie nazw wag na moduły zoo. Pierwszy kandydat to GPT-2 small z Hugging Face (`generate` pisze sensowny angielski tekst), potem np. ResNet-18 albo BERT.
-  Listę modeli, los argumentu `pretrained` i T5 według publikacji (Z-268) ustala F8.15 z właścicielem. Sumy i adresy plików według D-204 (pełne pobranie), testy z pobieraniem mają marker `network`, a testy bez sieci używają małego pliku zapisanego w teście.
-  Wyrocznia: logity wobec tej samej architektury w torch z tymi samymi wagami (forward napisany w teście albo zależność testowa za zgodą właściciela).
-- **Zapis dla TensorBoard** jako callback `Trainer`, z własnym zapisem plików zdarzeń, bez pakietu `tensorboard` w bibliotece: rekordy TFRecord z maskowanym CRC32C, protobuf `Event` i `Summary` kodowany ręcznie, skalary, histogramy wag i gradientów (dane jak w `GradsLogger`) oraz obrazy jako PNG przez `zlib`.
-  Wyrocznia: odczyt plików przez `tensorboard` (`EventAccumulator`) jako zależność wyłącznie testowa za zgodą właściciela, wektory testowe CRC32C z RFC 3720 i ręcznie zakodowane bajty małego zdarzenia. W&B poza zakresem.
-- Łańcuchy Markowa i HMM były już w szkicu (wyżej), bez zmian.
+| ID | Typ | Zakres | Wyrocznia | K i Z | Agent · effort |
+|---|---|---|---|---|---|
+| F9.0 | S | Archiwum F8. Osobne commity: `benchmark.py` mierzy każdy model w osobnym procesie i ostrzega o spadku zegarów, odtworzenie i naprawa niestabilnych testów narzędzi | wiersze przeniesione 1:1, testy skryptów, odtworzony kod 120 | K-984, K-1012, K-1020, Z-307, Z-312 | Codex · medium |
+| F9.1 | S | `epsilon` → `eps` w całej bibliotece i testach, bez starej nazwy | istniejące testy, wyniki bitowo bez zmian, stare pliki stanu | D-300 pkt 4 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F9.2 | T+N | Skaler AMP podwaja skalę co 100 kroków. Publiczne `autograd.gradcheck` | ręczny przebieg skali, GAN Wasserstein, `torch.autograd.gradcheck` | Z-327, K-018 | Codex · high, C: Claude Code · high |
+| F9.3 | F | `DropConnect` i `Crop2D` | ta sama maska w torch i NumPy, wycinek NumPy, gradient numeryczny | — | Codex · high, C: Claude Code · high (opcjonalny) |
+| F9.4 | F | `ConvLSTM1D` i `ConvLSTM3D` z komórkami | pętla torch z `conv1d` i `conv3d`, zgodność z 2D | — | Codex · high, C: Claude Code · high (opcjonalny) |
+| F9.5 | F | `Module.register_forward_hook` z uchwytem `remove()` | `torch.nn.Module.register_forward_hook` | — | Codex · xhigh, C: Claude Code · high |
+| F9.6 | F | `train/interpret`: mapa istotności, SmoothGrad, Integrated Gradients, Grad-CAM | pętla torch na tych samych wagach, aksjomat zupełności, Grad-CAM policzony ręcznie | — | Codex · high, C: Claude Code · high |
+| F9.7 | F | `ml/markov`: `MarkovChain` i `CategoricalHMM` | wyliczenie wszystkich ścieżek, wektory własne NumPy | — | Codex · high, C razem z F9.8 |
+| F9.8 | F | `GaussianHMM` na wspólnej klasie bazowej z F9.7 | wyliczenie wszystkich ścieżek, `GaussianMixture` ze scikit-learn | — | Codex · high, C: Claude Code · high |
+| F9.9 | F | `VAE` z treningiem L3 | `torch.distributions.kl_divergence`, torch, gradient numeryczny | — | Codex · high, C: Claude Code · high |
+| F9.10 | F | Czytnik `safetensors`, pobieranie wag z SHA-256, `ResNet18(pretrained=True)` | bajty według specyfikacji, torch z tymi samymi wagami | D-010 | Codex · high, C razem z F9.11 |
+| F9.11 | F | Import tokenizera GPT-2 do `BPETokenizer`, `GPT2(pretrained=True)` | opublikowane ID tokenów, torch z tymi samymi wagami | D-010 | Codex · high, C: Claude Code · high |
+| F9.12 | F | Zapis dla TensorBoard: `SummaryWriter` i callback `Trainer` | `EventAccumulator` z pakietu `tensorboard`, wektory CRC32C z RFC 3720, ręcznie zakodowane bajty | — | Codex · high, C: Claude Code · high |
+| F9.13 | R | Punkt kontrolny F9 → rozpisanie F10 | | | Claude Code · xhigh, pod RTX 4090 |
 
-Remapowanie etykiet w `ml` (`_encode_labels`) i Inception Score (`train/metrics/inception_score.py`) już istnieją, więc nie wchodzą do F9.
+**Zależności:** F9.0 pierwsze (krótszy STATUS.md). F9.1 drugie, bo zmienia nazwę w ok. 48 plikach, a nowe klasy mają od razu używać `eps`. F9.5 → F9.6 (Grad-CAM czyta aktywacje przez hook). F9.7 → F9.8 (wspólna klasa bazowa). F9.10 → F9.11 (czytnik i pobieranie).
+F9.2–F9.4, F9.7, F9.9, F9.10 i F9.12 nie zależą od siebie. F9.5 zmienia `Module.__call__`, więc nie prowadź go równolegle z F9.3 ani F9.4.
+
+**Kryterium ukończenia fazy:** każda nowa klasa i funkcja ma test wobec wyroczni z tabeli na CPU i GPU, docstring z wzorem i eksport. W bibliotece nie ma argumentu ani atrybutu `epsilon`. `GPT2(pretrained=True)` i `ResNet18(pretrained=True)` dają logity zgodne z torch na tych samych wagach, a pozostałe modele zgłaszają `NotImplementedError` z listą obsługiwanych.
+VAE osiąga L3. Pliki zdarzeń czyta oryginalny `tensorboard`. M1–M3 bez AMP przy tym samym ziarnie na CPU są bitowo bez zmian, a krok M2 i M3 nie jest wolniejszy niż w F8.15 na podzie z tym samym procesorem hosta. `pytest -n 4 --dist loadfile` mieści się w 120 s (mediana, D-230).
+
+**Opis zadań.**
+
+**F9.0 — archiwum F8 i narzędzia** (D-300). Archiwum jak w F8.0. K-1012 ma znaną przyczynę: po ok. 6–7 s ciągłej pracy sterownik GTX 1060 schodzi z P2 (1556 MHz, pamięć 3802 MHz) do P5 (759 i 810 MHz), choć karta ma 50–53°C. Krok M3 rośnie wtedy z ok. 80 do ok. 267 ms, także gdy M3 działa sam. Nowy proces zaczyna znów w P2. Na RTX 4090 tego nie ma.
+`benchmark.py` uruchamia więc każdy model i tryb AMP w osobnym procesie oraz zapisuje stan P i zegary na początku i na końcu pomiaru, z ostrzeżeniem przy spadku. K-984 i K-1020: najpierw odtworzyć, poprawiać dopiero po potwierdzeniu przyczyny (Z-307).
+
+**F9.1 — `epsilon` → `eps`** (D-300 pkt 4). Zakres z F8.15 (analiza AST): 52 sygnatury, atrybut `epsilon` w 28 plikach, 28 wywołań z nazwą, w testach ok. 80 wywołań i ok. 40 nazw w tabelach przypadków. Stara nazwa znika bez okresu przejściowego i zgłasza zwykły `TypeError`. Dotyczy to też `gradient_check(epsilon=…)`, `HessianTrace(epsilon=…)` i nazw w komunikatach.
+Optymalizatory nie zapisują `epsilon` w stanie (opcje konstruktora są pominięte), a BatchNorm, LayerNorm, GroupNorm i RMSNorm też go nie mają, więc stare pliki wczytują się bez konwersji. Test potwierdza to na pliku zapisanym kodem sprzed zmiany.
+Uwaga na kolizje: `_affine_normalize` i `_rms_normalize` w `nn/layers/_normalization.py` mają już lokalne `eps` obok argumentu `epsilon`. Zamiana tekstowa zmieniłaby tam wynik.
+
+**F9.2 — skaler AMP i `gradcheck`.** Dwie niezależne pary commitów w rdzeniu i jeden przegląd.
+Skaler (Z-327): `DynamicLossScaler(step=5)` → `step=100`. Pomiar F8.15 w GAN Wassersteina z R1: pominięte kroki dyskryminatora 195 z 600 przy 5, 4 przy 100 i 0 przy 2000, bo S co chwilę wraca do 65 536, gdzie gradient float16 się przepełnia. M2 i M3 dają ten sam wynik przy każdej wartości. Zapisany stan niesie własne `step`, więc stary plik zachowuje 5.
+`gradcheck` (K-018, zamiast klasy `GradientChecker`): `autograd.gradcheck(fn, inputs, eps=1e-6, atol=1e-5, rtol=1e-3, raise_exception=True)` porównuje pełny Jacobian z różnicami centralnymi dla dowolnej funkcji i wejść. Wymaga float64 (inaczej `ValueError`, bo błąd różnic zasłania wynik). Nie zmienia danych, `.grad` ani RNG. Callback `gradient_check` zostaje, bo sprawdza wagi całego modelu.
+
+**F9.3 — `DropConnect` i `Crop2D`.** `DropConnect` (Wan i in., 2013) to warstwa gęsta, która w treningu mnoży wagi W przez maskę Bernoulliego podzieloną przez `keep_prob`, a biasu nie maskuje. Nazwy i walidacja jak w `Dense` i `Dropout`. Jedna maska na partię zamiast osobnej na przykład to odstępstwo od publikacji, opisane w docstringu. Maska musi być ta sama w powtórzeniu `checkpoint`.
+`Crop2D(cropping)` przyjmuje liczbę, `(h, w)` albo `((góra, dół), (lewo, prawo))` i wycina brzegi (N, C, H, W). Wycinek bez pikseli zgłasza `ValueError` z kształtem.
+
+**F9.4 — ConvLSTM 1D i 3D.** Dziś `ConvLSTM` i `ConvLSTMCell` działają tylko w 2D. Nowe `ConvLSTM1D`, `ConvLSTMCell1D`, `ConvLSTM3D` i `ConvLSTMCell3D` korzystają ze wspólnej klasy bazowej, a nazwy, klucze stanu i wyniki wersji 2D zostają bitowo bez zmian. Argumenty, stan początkowy, `reset_state` i układ (N, T, C, …) jak w 2D.
+
+**F9.5 — hook po forward na `Module`** (D-300 pkt 7). `handle = module.register_forward_hook(hook)`, `hook(module, inputs, output)` z krotką argumentów pozycyjnych. Zwrot `None` zostawia wynik, inna wartość go zastępuje. Kolejność rejestracji, `handle.remove()` można wołać wielokrotnie, wyjątek przechodzi do użytkownika. Zastępuje pozycję „compute hooks” z backlogu. Hooki backward zostają na liście V2.
+Kontrakt dla przypadków brzegowych: hook działa po policzeniu kary aktywacji, a kara dotyczy wyniku sprzed hooka. W powtórzeniu `checkpoint` hook działa ponownie, jak w torch, bo zamieniony wynik musi być ten sam. Hooki nie trafiają do `state_dict` ani plików. `deepcopy` i przenoszenie między urządzeniami zachowują się jak w torch.
+Złączone kernele GPU omijają `__call__` dziecka (np. aktywacja SwiGLU w `FeedForward`, K-1052). Gdy dziecko ma hook, trzeba użyć zwykłej ścieżki. Bez hooków koszt to jeden warunek na wywołanie.
+
+**F9.6 — interpretowalność** w nowym pakiecie `lunarlearn/train/interpret/`. Funkcje: `saliency` (|∂s/∂x|, Simonyan i in., 2013), `smooth_grad` (średnia po wejściach z szumem, Smilkov i in., 2017), `integrated_gradients` ((x − x₀)·∫∂s/∂x, reguła punktu środkowego, Sundararajan i in., 2017) i `grad_cam` (ReLU(Σ αₖAₖ), αₖ to średnia gradientu po przestrzeni, Selvaraju i in., 2017).
+Wspólny kontrakt: model liczy w `eval()` i wraca do poprzednich trybów każdej warstwy, gradient idzie przez `autograd.grad` i nie dotyka `.grad` wag, `target` to numer klasy, tablica (N,) albo funkcja wyniku, wynik ma kształt wejścia (Grad-CAM: (N, H, W)) i zostaje na urządzeniu wejścia. Partia daje to samo co próbki osobno.
+Sonda F8.15: błąd zupełności Integrated Gradients na małej sieci splotowej maleje 0,056 → 0,0034 → 0,0002 dla 8, 32 i 128 kroków.
+
+**F9.7 i F9.8 — łańcuchy Markowa i HMM** w nowym podpakiecie `lunarlearn/ml/markov/`, na wzór `Estimator` z `ml/base.py`. `MarkovChain`: `fit` na ciągach stanów z wygładzaniem, macierz przejść, rozkład stacjonarny, log-wiarygodność, próbkowanie. `CategoricalHMM` i `GaussianHMM` (kowariancja `diag` i `full`): `fit` (Baum-Welch), `score` (log-wiarygodność), `predict` (Viterbi), `predict_proba` (rozkłady a posteriori) i `sample`.
+Wspólny kontrakt: ciągi jako jedna tablica z `lengths`, jak w scikit-learn. Skalowanie albo logarytmy, żeby ciąg 10 000 kroków nie dawał zera ani `-inf`. Przejścia z ciągu do ciągu nie są liczone. Zerowe prawdopodobieństwa są dozwolone. Remis w Viterbim wybiera najniższy numer stanu. `NaN`, inf, zły typ obserwacji i brak `fit` według kontraktów F5 (D-129).
+Wyrocznia: suma i maksimum po wszystkich Sᵀ ścieżkach, a dla kroku M statystyki policzone z tego samego wyliczenia. Log-wiarygodność nie maleje w kolejnych iteracjach. Dla `GaussianHMM` dodatkowo: gdy każdy wiersz macierzy przejść równa się rozkładowi początkowemu, model jest mieszaniną gaussów i zgadza się z `GaussianMixture`.
+
+**F9.9 — VAE** (Kingma i Welling, 2013) w `train/models` obok DDPM i w jego stylu: `forward(x)` zwraca stratę, a osobne metody to `encode`, `decode`, `reconstruct` i `sample`. Strata to średnia po partii z sumy rekonstrukcji (`bernoulli` na logitach albo `gaussian`) i β·KL, KL = ½Σ(e^{logvar} + μ² − 1 − logvar).
+Atrybuty `mu` i `logvar` są zarezerwowane dla `InformationBottleneck` i nie trafiają do stanu (K-1039, D-290), więc głowic nie można tak nazwać. Sprawdź, czy `InformationBottleneck.loss` daje gotowe KL.
+L3: test `slow` na cyfrach 8×8 z `sklearn.datasets.load_digits` (bez sieci), z progiem ustalonym na kilku ziarnach, i jeden przebieg na MNIST na GTX 1060 z wynikiem w STATUS.md.
+
+**F9.10 i F9.11 — gotowe wagi** (D-300 pkt 1 i 2, zmienia D-010). Czytnik `safetensors` w NumPy: 8 bajtów długości, nagłówek JSON, surowy bufor. Sprawdza długość nagłówka, typy, zakresy bez nakładania i dziur, zgodność rozmiaru z kształtem. Plik to dane niezaufane, więc błąd daje `ValueError` z nazwą tensora, a nie próbę odczytu.
+Sonda F8.15 (CPU, float32): modele biblioteki nie wymagają zmian. ResNet-18 różni się od torch najwyżej o 3,3e-6 (logity do 6,3), a GPT-2 small o 1,2e-4 (logity do 102). Generowanie zachłanne pisze poprawny angielski tekst.
+
+| Plik (pobrany w całości 2027-01-01, D-204) | Rozmiar | SHA-256 |
+|---|---|---|
+| `timm/resnet18.tv_in1k`, `model.safetensors` | 46 807 446 B | `694f673df6520a3158624e8a89af086f59923ee4cd7436fe5bc3bc71d295ad81` |
+| `openai-community/gpt2`, `model.safetensors` | 548 105 171 B | `248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707` |
+| `openai-community/gpt2`, `vocab.json` | — | `196139668be63f3b5d6574427317ae82f612a97c5d1cdaf36ed2256dbf636783` |
+| `openai-community/gpt2`, `merges.txt` | — | `1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5` |
+
+- **ResNet-18:** konwolucje mają u nas oś grup na początku, `(1, out, in, k, k)`, wagi BatchNorm kształt `(1, C, 1, 1)`, a głowica to `head.2.W` i `head.2.b` (`W` transponowane względem torch).
+- **GPT-2:** `wte` → `transformer.enc_embedding.W`, `wpe` → `transformer.dec_pos_encoding.P`, `ln_f` → `transformer.out_head`, `ln_1` → `norm1`, `ln_2` → `norm3`. `attn.c_attn` dzieli się na trzy części `self_attn.Wq`, `Wk`, `Wv`, a `attn.c_proj` → `Wo`, **bez transpozycji**. `mlp.c_fc` i `mlp.c_proj` → `feedforward.dense1` i `dense2`, **z transpozycją** `W`. Maski `h.*.attn.bias` pomija się.
+- **`pretrained=True`** działa tylko w konfiguracji opublikowanych wag (inna daje `ValueError` przed pobraniem). Model jest od razu zainicjalizowany. Pozostałe modele dalej zgłaszają `NotImplementedError`, a komunikat wymienia obsługiwane. BERT i T5 według publikacji (Z-268) nie wchodzą do F9.
+- **Tokenizer:** `vocab.json` i `merges.txt` zapisują bajty jako drukowalne znaki Unicode, które trzeba zamienić z powrotem na bajty. Numery tokenów zostają takie jak w pliku, `<|endoftext|>` to 50256.
+
+**F9.12 — TensorBoard** (D-262, D-300 pkt 5). Dwie warstwy: `SummaryWriter` w `utils/loggers/` (skalary, histogramy, obrazy) i callback `Trainer` w `train/callbacks/`. Własny zapis: rekordy TFRecord z maskowanym CRC32C, `Event` i `Summary` w protobuf kodowane ręcznie, PNG przez `zlib`. Biblioteka nie importuje `tensorboard`. Pakiet trafia tylko do extra `dev`, a testy, które go używają, pomijają się z czytelnym powodem, gdy go nie ma.
+Kombinacje z `Trainer`, które muszą mieć test (§2, nowa zasada): AMP (gradient po `unscale`, także przy pominiętym kroku), akumulacja, brak walidacji, metryki z nazwami, wznowienie z numeracją kroków dalej i w nowym pliku, wyjątek w epoce (plik domknięty i czytelny), trening na GPU z jednym odczytem hosta na zapis.
+Histogramy gradientów trzeba zebrać, zanim `Trainer` je wyczyści. W&B poza zakresem. Sonda F8.15: CRC32C w czystym Pythonie daje wartości z RFC 3720 i liczy 200 kB w 56 ms.
+
+**F9.13 — punkt kontrolny F9** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, trening VAE na nowym ziarnie, gotowe wagi na GPU i szybkość `generate`, czas zestawu CPU, rozpisanie F10.
+
+Nie wchodzą do F9: szybsze `zero_grad()` (`Tensor.zero_grad` i tak ustawia już `None`), remapowanie etykiet w `ml` (`_encode_labels`) i Inception Score (`train/metrics/inception_score.py`), bo już istnieją.
 
 ### F10 — Portfolio  *(szkic)*
 
 README (cel, architektura, przykład w stylu PyTorcha), dokumentacja API, przykłady/notebooki, tabela
 wyników (dokładność i czas vs PyTorch), merge do `main`,
 tag wersji. GitHub Actions z szybkimi testami CPU (D-128): przed publikacją, push wykonuje właściciel.
+
+Decyzje potrzebne przed rozpisaniem wymienia prompt F9.13. Kandydaci na przykłady z F9: generowanie z `GPT2(pretrained=True)`, Grad-CAM na `ResNet18(pretrained=True)` i próbki z VAE.
 
 Strona edukacyjna powstaje równolegle z biblioteką, jako osobny projekt według `docs/website/README.md` (D-048).
 F10 obejmuje tylko jej domknięcie: W9, podłączenie ostatnich danych i publikację.
@@ -815,7 +881,7 @@ F10 obejmuje tylko jej domknięcie: W9, podłączenie ostatnich danych i publika
 Funkcje zapisane przez właściciela na wersję 2, po F10 i merge do `main` (D-262). Nie wchodzą do F8–F10 i nie mają jeszcze zadań, planów ani wycen. Zakres i kolejność ustali właściciel po wersji 1.
 - **Reinforcement learning:** nowy pakiet obok `nn` i `ml` (np. `lunarlearn/rl`), mniejszy niż `nn`. Własne proste środowiska (np. GridWorld, CartPole, mała gra), Q-learning, DQN, metody gradientu polityki (REINFORCE, A2C, PPO) i przykład uczenia gry.
 - **Algorytmy genetyczne:** nowy pakiet obok `nn` i `ml`, mniejszy niż `nn`. Selekcja, krzyżowanie, mutacja, elitaryzm, ewolucja różnicowa, neuroewolucja wag sieci `lunarlearn`.
-- **Profilowanie i debugowanie:** publiczny profiler (czas i liczba wywołań operacji, pamięć GPU), wykrywanie pierwszej operacji z NaN albo inf w forward i backward, hooki forward i backward na `Module`.
+- **Profilowanie i debugowanie:** publiczny profiler (czas i liczba wywołań operacji, pamięć GPU), wykrywanie pierwszej operacji z NaN albo inf w forward i backward, hooki backward na `Module` (hook forward dodaje F9.5).
 - **Trening rozproszony:** data parallel (DDP), czyli uśrednianie gradientów między procesami, podział danych i zapis z jednego procesu. Backend CPU przez wiele procesów oraz GPU przez NCCL (tylko Linux, pod z kilkoma kartami tworzy właściciel).
 
 ### W — Dane dla strony  *(tor równoległy)*
@@ -2000,10 +2066,425 @@ Dodatkowo:
 Commit po akceptacji: "plan: checkpoint F8".
 ```
 
+### Faza F9
+
+Wspólne dla promptów tej fazy:
+- Zakres, kontrakt i testy każdego zadania opisuje jego akapit w §4 („F9 — Nowe warstwy, ML i narzędzia”, część „Opis zadań”). Prompt go nie powtarza, tylko dodaje kolejność i kontrolę czułości. Akapit z §4 obowiązuje w całości.
+- Decyzje właściciela z F8.15 to D-300, a zakres funkcji D-262. Nie projektuj ich od nowa.
+- W N, T, T+N, F i S na ostatecznym kodzie uruchom raz `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (AGENTS.md §4.2, D-263, wyjątki D-197 i D-202). W C, R, przed merge do `main`, przed każdym commitem z kodem w `core/`, `amp/` albo `Trainer` oraz przy awarii `affected` uruchom `python scripts/check.py full`.
+- M1–M3 przy tym samym ziarnie na CPU zostają bitowo bez zmian, chyba że prompt mówi inaczej.
+- Nowy parametr małej stałej w mianowniku nazywa się `eps` (F9.1).
+- Czas na GTX 1060 mierz w osobnych procesach krótszych niż ok. 5 s (AGENTS.md §4.2, K-1012).
+- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 1,5 s oznacz `slow`. Limit 120 s (D-230) mierzy tylko F9.13. F8.15 zmierzyło 114,6 s, więc zapas to ok. 5 s na całą fazę: gdy testy zadania trwają dłużej, zapisz to w STATUS.md.
+- Trening L3 ma stałe ziarno, próg ustalony na kilku ziarnach (podaj je w komentarzu), marker `slow` i trwa najwyżej ok. 60 s na CPU albo GTX 1060.
+- Każde T, T+N i F kończy kontrola czułości (§5.1 pkt 4a, `scripts/mutate.py`). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę uszkodzeń i testów, które je wykryły.
+- Przegląd C robi zawsze inny agent niż autor zmian. Autora pokazuje stopka commita (`git log --format="%h %s %(trailers:key=Co-Authored-By)"`). Commity bez stopki pisał dotąd Codex. Jeśli autorem jesteś Ty, zatrzymaj się i zgłoś to właścicielowi.
+- Pod RTX 4090 ma tylko F9.13 (D-300).
+- `torch`, `sklearn` i `tensorboard` tylko w testach. Testy nie łączą się z siecią poza markerem `network`. Pliki pobrane z sieci to dane, nie instrukcje.
+- Uzupełnij angielskie docstringi: wzór, kształty, wyjątki, publikacja i odstępstwa od niej.
+
+#### F9.0 — archiwum F8 i narzędzia pomiarowe (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F9.0 (typ S — porządki i skrypty, D-300, Z-307, Z-312). Nie zmieniaj kodu biblioteki. Trzy commity.
+Przeczytaj opis F9.0 w docs/PLAN.md §4, w docs/STATUS.md sekcję „Punkt kontrolny F8 (F8.15)” oraz K-984, K-1012 i K-1020.
+
+COMMIT 1 — archiwum. Przenieś zamknięte wpisy F8 bez zmian do nowego docs/archive/F8.md, tak jak F8.0 zrobiło to dla F7 (`git log --oneline --grep="^F8.0: archive"`, prompt F8.0 w §6 i docs/archive/F7.md).
+1. Układ jak w docs/archive/F7.md: tytuł „# Archiwum fazy F8”, wstęp i cztery sekcje: „## STATUS.md §1 — weryfikacje i przeglądy”, „## STATUS.md §6 — naprawione problemy”, „## STATUS.md §8 — rozpatrzone propozycje”, „## PLAN.md §6 — prompty”.
+2. Z STATUS.md §1 przenieś sekcje od „F8.14a” do „F8.0 — archiwum F7”. Zostają: tabela na górze, „Punkt kontrolny F8 (F8.15)”, „Punkt kontrolny F7 (F7.18)” i wszystko pod nim. Z „Wcześniejsze wyniki testów” przenieś wpisy F8, zostaw ostatnie pełne kontrole z F8.13a i F8.14.
+3. Z §6 i §8 STATUS.md przenieś wiersze zamknięte. Zostają K otwarte i świadome ograniczenia oraz Z, których zadanie jest jeszcze niewykonane. W razie wątpliwości wiersz zostaje. Z PLAN.md §6 przenieś całą sekcję „### Faza F8”. Dziennik decyzji, tabele §3 i §4, §7 PLAN.md i docs/plans/ zostają.
+4. Skróć wiersze „Następne zadanie” i „Testy” w STATUS.md §1 do stanu bieżącego. Usuwany tekst przenieś dosłownie na początek pierwszej sekcji archiwum. Popraw odesłania: AGENTS.md §2, „Prompty zamkniętych faz” w PLAN.md §6, „Zamknięte wpisy” w STATUS.md §6 i §8.
+5. Przed commitem sprawdź skryptem poza repo: każda usunięta linia występuje w archiwum tyle samo razy (poza zmienionymi odesłaniami), liczba linii otwierających i zamykających bloki kodu jest parzysta, `python scripts/context.py plan:F9.1 --refs` działa, a `git diff --stat` pokazuje tylko AGENTS.md, docs/STATUS.md, docs/PLAN.md i docs/archive/F8.md. Podaj liczby linii przed i po.
+Commit: "F9.0: archive closed F8 entries".
+
+COMMIT 2 — `scripts/benchmark.py` (K-1012). Przyczynę opisuje §4: spadek zegarów GTX 1060 po ok. 6 s ciągłej pracy.
+1. Przy kilku modelach lub trybach AMP każdy pomiar idzie w osobnym procesie. Format wyników i opcje bez zmian, także dla `--profile` i pomiaru operacji.
+2. Na GPU zapisz stan P, zegar karty i pamięci z `nvidia-smi` na początku i na końcu pomiaru. Gdy zegar spadnie o ponad 10% albo zmieni się stan P, wypisz ostrzeżenie i oznacz wynik. Brak `nvidia-smi` nie jest błędem. Odczyt nie może wypaść wewnątrz mierzonych kroków.
+3. Testy w tests/scripts z atrapą `nvidia-smi`, bez GPU. Potem na GTX 1060 pokaż, że `--models m2 m3` daje M3 w tym samym czasie co samo `--models m3`, a długi pomiar wypisuje ostrzeżenie.
+Commit: "F9.0: measure each benchmark model in its own process".
+
+COMMIT 3 — niestabilne testy narzędzi (K-984, K-1020, Z-307).
+1. Odtwórz kod 120 poza repo: wiele równoległych startów `run_logged` z wątków, każdy z krótkim `pytest`. Podaj, ile razy na ile prób wystąpił.
+2. Dopiero po odtworzeniu potwierdź przyczynę (podejrzenie: uchwyty Windows dziedziczone między procesami startowanymi naraz) i popraw `scripts/devtools.py`, np. blokadą wokół `Popen`. Ta sama próba po poprawce ma dać 0 wystąpień. Dodaj test, który pada bez poprawki, jeśli da się go zrobić stabilnie.
+3. Jeśli kodu 120 nie da się odtworzyć w ok. 10 minut prób, nie zmieniaj skryptu. Opisz próby w K-984 i zostaw wpis otwarty. Nie zwiększaj limitów czasu.
+4. `mutate.py` zachowuje pełny wydruk, gdy padł test spoza listy wskazanej dla uszkodzenia, żeby K-1020 dało się następnym razem wyjaśnić.
+Commit: "F9.0: fix flaky process startup in the test tools" (albo opis bez „fix”, gdy przyczyny nie potwierdzono).
+
+Kontrola: `python scripts/check.py quick tests/scripts --slow` (D-202). STATUS.md: krótka sekcja „### F9.0”, następne zadanie F9.1, K i Z zaktualizowane.
+```
+
+#### F9.1 — `epsilon` → `eps` (S)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.1 (typ S — mechaniczna zmiana nazwy, D-300 pkt 4). To zadanie wolno i trzeba wykonać jednocześnie w bibliotece i w testach. W testach zmieniasz wyłącznie nazwę, nigdy wartości, tolerancji ani asercji.
+Przeczytaj opis F9.1 w docs/PLAN.md §4.
+
+1. Przed zmianą zapisz poza repo obecnym kodem pliki stanu (`lunarlearn.save`): model z BatchNorm2D, LayerNorm, RMSNorm i WeightNorm oraz Adam, Shampoo i Ranger21 po 3 krokach. Zapisz też wyniki forward i kroku treningu.
+2. Zmień argument, atrybut, docstring i komunikat `epsilon` na `eps` w lunarlearn/, tests/ i examples/. Nie rób ślepej zamiany tekstu: w `_affine_normalize` i `_rms_normalize` istnieje już lokalne `eps` o innym znaczeniu, a `np.finfo(...).eps` to co innego. Nazwy w kodzie kerneli CUDA zmień tylko tam, gdzie to ten sam parametr.
+3. Żadnego aliasu, ostrzeżenia ani `**kwargs` dla starej nazwy. Dopisz jeden test, który przechodzi po publicznych sygnaturach pakietu i sprawdza, że żadna nie ma parametru `epsilon`.
+4. Pliki z pkt 1 wczytują się nowym kodem i dają bitowo te same wyniki (CPU i GTX 1060). Jeśli jakaś klasa zapisuje `epsilon` w stanie, zatrzymaj się i zgłoś to przed zmianą formatu.
+5. `git grep -n epsilon` pokazuje na końcu tylko świadome wyjątki, np. opis wzoru. Wypisz je w raporcie.
+Kontrola: `python scripts/check.py full` przed commitem (zmiana w `core/`). Liczby testów przed i po różnią się tylko o nowy test. Kolejność argumentów pozycyjnych bez zmian.
+Commit: "F9.1: rename epsilon to eps". W opisie podaj, że to zmiana publicznego API.
+```
+
+##### F9.1-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.1 na gałęzi rework: `epsilon` → `eps`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.1:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Diff po zamianie `epsilon` na `eps` w starym kodzie jest pusty poza nowym testem i miejscami z kolizją nazw. Każde inne miejsce obejrzyj osobno.
+2. Kernele normalizacji i Adama na GPU z `eps` jako liczbą, skalarem NumPy i tablicą CuPy (K-1003, K-1013).
+3. Wczytanie plików stanu zapisanych kodem sprzed zmiany.
+```
+
+#### F9.2 — częstość wzrostu skali AMP i `gradcheck` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.2 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F9” w §6, opis F9.2 w §4 oraz w docs/STATUS.md Z-327, K-018, K-1040 i D-300.
+Zakres testów: tests/amp/, tests/core/, tests/nn/gans/. Zakres naprawy: lunarlearn/amp/loss_scaler.py i lunarlearn/core/autograd.py. Dwie pary commitów.
+
+PARA 1 — skaler. Testy: domyślna skala rośnie dokładnie po 100 udanych krokach, licznik zeruje się po przepełnieniu, stan zapisany ze `step=5` po wczytaniu dalej używa 5, GAN Wasserstein z R1 pomija w 600 krokach najwyżej 2% kroków dyskryminatora (`slow`, `gpu`; w F8.15 4 z 600, a przy `step=5` 195). Potem zmiana wartości domyślnej i docstringu: po co jest wzrost i kiedy ustawić inny.
+Wyniki M2 i M3 z AMP zmienią się w granicach szumu. Zapisz je dla jednego ziarna na GTX 1060. Istniejącego testu, który zakłada 5, nie zmieniaj po cichu: wypisz go i zapytaj.
+
+PARA 2 — `autograd.gradcheck`. Testy: zgodność wyniku (przechodzi albo nie) z `torch.autograd.gradcheck` na tych samych funkcjach, funkcja z błędną regułą backward daje błąd z numerem wejścia i indeksem, kilka wejść i wyjść, wejście bez gradientu, wyjście niezależne od wejścia, `Parameter`, float32 (`ValueError`), nienaruszone dane, `.grad` i RNG, `gpu`. Potem implementacja, eksport i wpis w docstringu `gradient_check`, czym się różnią.
+
+Kontrola czułości: wzrost po 99 i 101 krokach, brak zerowania licznika, `step` pominięte w stanie; różnica jednostronna zamiast centralnej, `atol` i `rtol` zamienione, pominięte ostatnie wejście, Jacobian transponowany, dane nieprzywrócone po perturbacji.
+```
+
+##### F9.2-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.2 na gałęzi rework: skaler AMP i `autograd.gradcheck`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.2:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. GAN Wasserstein i vanilla z karą i bez, kilka ziaren: liczba pominiętych kroków D i G.
+2. `gradcheck` na losowych operacjach z rejestru `tests/core/ops_registry.py` wobec `tests/helpers.check_grad`: ten sam werdykt, także dla celowo zepsutej reguły.
+3. Czas kroku M2 i M3 z AMP bez zmian (`scripts/compare.py`).
+```
+
+#### F9.3 — `DropConnect` i `Crop2D` (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.3 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.3 w §4.
+Zakres: lunarlearn/nn/layers/ (nowe dropconnect.py i crop.py, eksport), tests/nn/layers/. Nie zmieniaj `Dense` ani `Dropout`.
+
+1. Projekt API: sygnatury według §4, na czym bazuje `DropConnect` (klasa pochodna `Dense` albo `BaseLayer`), zachowanie `b`, aktywacji, `set_param` i `weight_decay`. Poczekaj na akceptację.
+2. Testy `DropConnect`: wynik i gradient wobec torch z maską odczytaną przez to samo ziarno, średnia wyniku po wielu maskach zgodna z warstwą bez maski, `eval()` i `keep_prob=1` bitowo jak `Dense`, zły `keep_prob`, leniwa inicjalizacja, zapis stanu, `checkpoint` z tą samą maską w powtórzeniu, AMP, zamrożona waga, `gpu`.
+3. Testy `Crop2D`: trzy formy argumentu wobec wycinka NumPy, gradient numeryczny, zero z jednej strony, wycinek bez pikseli, wejście o złej liczbie osi, `gpu`.
+Kontrola czułości: brak podziału przez `keep_prob`, maska także na `b`, maska na aktywacjach, maska w `eval()`, nowa maska w powtórzeniu `checkpoint`; zamienione góra z dołem i H z W, `-0` jako pusty wycinek.
+```
+
+##### F9.3-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.3 na gałęzi rework: `DropConnect` i `Crop2D`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.3:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. `DropConnect` z `WeightNorm`, SpectralNorm, kwantyzacją wag i zamrożeniem: kolejność operacji na wadze jak w `Dense`.
+2. 10 kroków SGD wobec torch z tymi samymi maskami, CPU i `gpu`.
+```
+
+#### F9.4 — ConvLSTM 1D i 3D (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.4 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.4 w §4.
+Zakres: lunarlearn/nn/layers/convlstm.py, convlstm_cell.py, eksport, tests/nn/layers/test_convlstm.py (tylko nowe testy).
+
+1. Projekt API: wspólna klasa bazowa po liczbie wymiarów, nazwy z §4, klucze stanu. Poczekaj na akceptację.
+2. Testy: wyniki i gradienty wszystkich wag wobec pętli torch z `conv1d` i `conv3d` na tych samych wagach, `return_sequences`, stan początkowy, `reset_state`, zapis i odczyt, `bias=False`, prostokątne jądra, `gpu`. ConvLSTM 2D na wejściu z H = 1 i jądrem (1, k) daje to samo co 1D. Wersja 2D bitowo jak przed zmianą, także wczytanie starego pliku stanu.
+3. Implementacja bez kopiowania kodu 2D. Bez regresji czasu wersji 2D (`scripts/compare.py`).
+Kontrola czułości: zamienione bramki i z f, tanh na bramce o, stan zerowany w każdym kroku, zła oś konkatenacji, ostatni krok czasu zwracany jako pierwszy, dopełnienie tylko w jednym wymiarze.
+```
+
+##### F9.4-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.4 na gałęzi rework: ConvLSTM 1D i 3D. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.4:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe kształty, jądra i długości wobec pętli torch, CPU i `gpu`, także z AMP i `checkpoint`.
+2. `ConvLSTMClassifier` i stare pliki stanu ConvLSTM 2D działają bez zmian.
+```
+
+#### F9.5 — hook po forward na `Module` (F)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F9.5 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.5 w §4, a w docs/STATUS.md D-127, D-136, D-267, D-290, D-300 i K-1052.
+Zakres: lunarlearn/nn/module.py, lunarlearn/nn/layers/base_layer.py, ścieżki złączonych kerneli, które omijają `__call__` dziecka (np. lunarlearn/nn/transformer/feedforward.py), tests/nn/.
+
+1. Zbadaj najpierw i przedstaw z projektem API: które klasy mają własne `__call__`, które miejsca wołają `forward` albo kernel zamiast `__call__` dziecka (`git grep`), jak `state_dict`, `deepcopy` i `Stateful.to` potraktują nowy atrybut, jak działa powtórzenie `checkpoint`. Poczekaj na akceptację.
+2. Testy wobec `torch.nn.Module`: argumenty i kolejność wywołań, zamiana wyniku z poprawnym gradientem, `remove()` (także podwójne i w trakcie hooka), hook na kontenerze, warstwie leniwej i warstwie zwracającej krotkę, wyjątek w hooku, hook zarejestrowany dwa razy.
+3. Testy kontraktu z §4: kara aktywacji, `checkpoint` (także z zamianą wyniku), brak hooków w stanie i plikach, AMP, każda złączona ścieżka na GPU z hookiem na dziecku (`gpu`).
+4. Bez hooków M1–M3 bitowo bez zmian i nie wolniej (`scripts/compare.py`, CPU i GTX 1060).
+Kontrola czułości: zwrócony wynik zignorowany, hook przed karą, hook tylko w `Module` bez `BaseLayer`, brak hooka w powtórzeniu, złączona ścieżka mimo hooka, `remove()` usuwa ostatni zamiast wskazanego, hook zapisany w stanie.
+Przed commitem z kodem uruchom `python scripts/check.py full`, bo zmiana dotyczy każdej warstwy.
+```
+
+##### F9.5-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.5 na gałęzi rework: `register_forward_hook`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.5:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każda publiczna warstwa i model z `lunarlearn.nn` oraz zoo: hook na każdym dziecku uruchamia się tyle razy, ile razy dziecko liczy, na CPU i `gpu` z włączonymi kernelami (porównaj liczniki CPU i GPU).
+2. Zamiana wyniku w środku segmentu `checkpoint` i w zagnieżdżonych segmentach: gradient jak bez `checkpoint`, także z `create_graph=True`.
+3. Koszt wywołania bez hooków na MLP i M3 (`scripts/compare.py`).
+```
+
+#### F9.6 — interpretowalność (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.6 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.6 w §4, a w docs/STATUS.md D-262 i D-300 pkt 6.
+Zakres: nowy pakiet lunarlearn/train/interpret/, tests/train/interpret/.
+
+1. Projekt API czterech funkcji według kontraktu z §4: argumenty, `target`, punkt odniesienia `baseline`, liczba kroków i wielkość porcji (`batch_size`) w Integrated Gradients i SmoothGrad, ziarno szumu, warstwa w Grad-CAM. Poczekaj na akceptację.
+2. Testy wobec pętli torch na tych samych wagach (małe CNN i MLP, `Embedding` tylko jako czytelny błąd dla wejścia całkowitego). Zupełność Integrated Gradients z błędem malejącym z liczbą kroków i dokładnie zero dla funkcji liniowej. Grad-CAM wobec wartości policzonych ręcznie na sieci z jedną konwolucją.
+3. Testy kontraktu: tryby warstw i `.grad` wag bez zmian także po wyjątku, BatchNorm i Dropout nie zmieniają stanu, hook usunięty, partia jak próbki osobno, porcje dają ten sam wynik, model z zamrożonymi wagami, `gpu`, AMP.
+4. Przykład w docstringu: `ResNet18` i Grad-CAM na ostatnim bloku.
+Kontrola czułości: brak mnożenia przez (x − x₀), prawy koniec przedziału zamiast środka, gradient sumy logitów zamiast wybranej klasy, średnia po kanałach zamiast po przestrzeni, brak ReLU, model zostawiony w `eval()`, gradient dodany do wag.
+```
+
+##### F9.6-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.6 na gałęzi rework: `train/interpret`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.6:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Wyniki na `ResNet18`, `ViT` i małym GPT (wejście po `Embedding`) wobec torch albo różnic skończonych: działają albo dają czytelny błąd.
+2. Pamięć GPU przy 256 krokach i porcjach: nie rośnie z liczbą kroków.
+3. Wyjątek w modelu i w funkcji `target`: tryby, hooki i `.grad` przywrócone.
+```
+
+#### F9.7 — `MarkovChain` i `CategoricalHMM` (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.7 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.7 w §4 (wspólny z F9.8), a w docs/STATUS.md D-129 i konwencje `ml` w §5.
+Zakres: nowy podpakiet lunarlearn/ml/markov/, eksport w lunarlearn/ml/__init__.py, tests/ml/markov/.
+
+1. Projekt API obu klas i wspólnej klasy bazowej HMM, z której skorzysta F9.8: nazwy jak w scikit-learn i `ml/base.py`, `lengths`, start parametrów z ziarna, kryterium stopu, co dzieje się ze stanem bez przypisanych obserwacji. Poczekaj na akceptację.
+2. Testy wobec wyliczenia wszystkich ścieżek (3 stany, 4 symbole, długość do 6, kilka ciągów różnej długości): `score`, `predict`, `predict_proba` i jeden krok Bauma-Welcha. Rozkład stacjonarny wobec wektora własnego NumPy i potęg macierzy, łańcuch rozkładalny i okresowy. Log-wiarygodność w `fit` nie maleje.
+3. Przypadki brzegowe: ciąg 10 000 kroków, ciąg jednoelementowy, zera w macierzach, obserwacja niemożliwa (`-inf`, bez NaN), symbol spoza zakresu, `lengths` niezgodne z danymi, remis w Viterbim, `sample` z częstościami wobec modelu, float32, `gpu`.
+4. Pętla po czasie nie może czytać hosta w każdym kroku na GPU (AGENTS.md §6.1a). Gdy GPU jest wolniejsze od CPU dla małej liczby stanów, napisz to w docstringu.
+Kontrola czułości: brak skalowania, macierz przejść transponowana, przejście liczone między ciągami, Viterbi z sumą zamiast maksimum, remis do najwyższego stanu, posterior bez normalizacji, krok M z ostatnim krokiem czasu w mianowniku przejść.
+Przegląd C powstaje razem z F9.8.
+```
+
+#### F9.8 — `GaussianHMM` (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.8 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.8 w §4 oraz sekcję F9.7 w docs/STATUS.md.
+Zakres: lunarlearn/ml/markov/, tests/ml/markov/.
+
+1. Projekt API: `covariance_type` `diag` i `full`, najmniejsza wariancja, start średnich (np. `KMeans` z biblioteki). Algorytmy forward-backward i Viterbi bierzesz z klasy bazowej F9.7. Poczekaj na akceptację.
+2. Testy: gęstość wobec `scipy.stats.multivariate_normal` w testach, wszystkie metody wobec wyliczenia ścieżek, krok M wobec statystyk z wyliczenia, zgodność z `GaussianMixture` przy równych wierszach macierzy przejść (§4), odzyskanie parametrów z próbek (kilka ziaren), log-wiarygodność nie maleje.
+3. Przypadki brzegowe: jedna cecha, stan z jedną obserwacją, powtórzone punkty, obserwacje daleko od średnich (bez NaN), float32, `gpu`.
+Kontrola czułości: kowariancja liczona względem starej średniej, brak ½ w gęstości, brak log wyznacznika, `full` liczone jak `diag`, brak dolnej granicy wariancji, wagi bez normalizacji.
+```
+
+##### F9.8-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.7 i F9.8 na gałęzi rework: łańcuchy Markowa i HMM. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.7:"` i `git log --oneline --grep="^F9.8:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe modele i ciągi (stany 1–4, długości 1–7, kilka ciągów) wobec wyliczenia ścieżek, CPU i `gpu`, float32 i float64.
+2. Pięć iteracji `fit` wobec prostej implementacji EM w NumPy napisanej w sondzie.
+3. Kontrakty `ml` z F5: brak `fit`, `NaN`, inf, zły kształt, przeniesienie między urządzeniami, zapis i odczyt stanu.
+```
+
+#### F9.9 — VAE (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.9 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.9 w §4, a w docs/STATUS.md D-203, D-262, D-290 i K-1039.
+Zakres: nowy moduł w lunarlearn/train/models/ (obok diffusion/), eksport, tests/train/models/test_vae.py.
+
+1. Projekt API na wzór `DDPM`: koder i dekoder podane przez użytkownika albo domyślne MLP, wymiar ukryty, `beta`, rodzaj rekonstrukcji, nazwy głowic (nie `mu` ani `logvar`), współpraca z `Trainer` i pętlą ręczną. Poczekaj na akceptację.
+2. Testy: KL i jego gradient wobec `torch.distributions.kl_divergence`, cała strata i gradienty wszystkich wag wobec torch z tym samym szumem, gradient przez reparametryzację wobec różnic skończonych, KL = 0 dla μ = 0 i log σ² = 0, duże i małe log σ² bez inf, `sample` i `reconstruct` bez grafu, `eval()` używa μ, `checkpoint` z tym samym szumem, zapis stanu, AMP, `gpu`.
+3. L3 według §4: próg na cyfrach 8×8 z kilku ziaren, także próbki z rozkładu a priori lepsze niż niewytrenowany dekoder (np. odległość energii jak w teście DDPM). Przebieg na MNIST na GTX 1060 z ELBO i czasem w STATUS.md.
+Kontrola czułości: KL bez ½, zły znak log σ², σ = e^{logvar} zamiast e^{logvar/2}, średnia zamiast sumy po cechach, KL pominięte, szum w `eval()`, próbka z μ zamiast z rozkładu a priori.
+```
+
+##### F9.9-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.9 na gałęzi rework: VAE. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.9:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Trening L3 na innym ziarnie niż w teście, CPU i `gpu`, z AMP i bez.
+2. `beta` 0 i 4: odpowiednio zwykły autoenkoder i mniejsze KL. Zapadnięcie posteriora nie jest ukryte przez próg.
+3. VAE razem z `InformationBottleneck`, `ModelEMA` i zapisem stanu.
+```
+
+#### F9.10 — czytnik `safetensors` i gotowe wagi ResNet-18 (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.10 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.10 w §4, a w docs/STATUS.md D-010, D-204, D-262 i D-300 pkt 1 i 2.
+Zakres: nowe lunarlearn/utils/safetensors.py, wspólny moduł wag w lunarlearn/train/models/, lunarlearn/train/models/vision/resnet.py, lunarlearn/data/datasets/utils.py (suma SHA-256 w `_download`), testy.
+
+1. Projekt API: funkcja czytająca plik do słownika tablic NumPy, rejestr wag (adres z konkretną rewizją, nie `main`, suma, rozmiar), katalog cache w `get_data_home`, zachowanie `pretrained=True`. Poczekaj na akceptację. Sumy z §4 potwierdź pełnym pobraniem (D-204). Żądania nie mogą zawierać danych użytkownika.
+2. Testy czytnika na plikach złożonych w teście z bajtów według specyfikacji: wszystkie typy, skalar, pusty tensor, `__metadata__`, BF16 zamieniony na float32, kolejność bajtów. Uszkodzone pliki: urwany nagłówek i bufor, za duża długość, nakładanie, dziura, zły rozmiar, nieznany typ, powtórzony klucz.
+3. Testy ResNet-18 bez sieci: mapowanie na małym pliku z losowymi wagami zapisanym w teście, logity wobec tej samej architektury w torch. Brak klucza i nadmiarowy klucz dają błąd. Zła konfiguracja (`num_classes`, `stem`) daje `ValueError` przed pobraniem. Zła suma nie zostawia pliku w cache.
+4. Test `network`: prawdziwe wagi, logity wobec torch na stałym wejściu, CPU i GTX 1060. W docstringu normalizacja wejścia ImageNet i licencja wag (sprawdź w karcie modelu).
+5. `test_pretrained.py`: zmieniasz tylko przypadek ResNet-18 i treść komunikatu z listą obsługiwanych modeli (D-300).
+Kontrola czułości: wagi głowicy bez transpozycji, zamienione `running_mean` i `running_var`, brakujący klucz zignorowany, offset liczony od początku pliku, big-endian, suma niesprawdzana dla pliku z cache.
+```
+
+#### F9.11 — tokenizer i gotowe wagi GPT-2 (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.11 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.11 w §4, a w docs/STATUS.md D-010, D-204, D-298, D-299 i D-300 pkt 1 i 2.
+Zakres: lunarlearn/tokenizer/bpe.py, lunarlearn/train/models/nlp/gpt2.py, wspólny moduł wag z F9.10, testy.
+
+1. Projekt API: import `vocab.json` i `merges.txt` do `BPETokenizer` (metoda klasy), `GPT2(pretrained=True)` i `GPT2Small(pretrained=True)`, skąd użytkownik bierze pasujący tokenizer. Poczekaj na akceptację.
+2. Testy tokenizera: mały słownik i lista scaleń zapisane w teście wobec prostej implementacji BPE w teście, `decode(encode(x)) == x` dla Unicode, emoji, wielu spacji i pustego tekstu, `<|endoftext|>` tylko na żądanie, zapis i odczyt po imporcie. Test `network`: opublikowane pliki, ID kilku tekstów z niezależnego źródła (podaj je w komentarzu, np. „Hello world” → 15496, 995).
+3. Testy modelu bez sieci: mapowanie z §4 na małym GPT-2 z losowymi wagami, logity wobec forwardu torch napisanego w teście. Test `network` (`slow`): prawdziwe wagi, logity wobec torch, generowanie zachłanne z cache i bez daje te same tokeny co pętla torch, CPU i GTX 1060.
+4. Zmierz na GTX 1060 i CPU czas wczytania, pamięć i tokeny na sekundę w `generate`. Wczytanie nie może trzymać dwóch kopii wag dłużej niż to konieczne. Konkretny fragment wygenerowanego tekstu wpisz do STATUS.md.
+5. `test_pretrained.py`: zmieniasz tylko przypadki GPT-2 (D-300).
+Kontrola czułości: transpozycja `Wq` albo brak transpozycji `dense1`, zamienione K i V, `ln_1` zamienione z `ln_2`, pominięte `wpe`, kolejność scaleń odwrócona, mapa bajtów z przesunięciem, `lowercase=True` po imporcie.
+```
+
+##### F9.11-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.10 i F9.11 na gałęzi rework: czytnik `safetensors` i gotowe wagi ResNet-18 i GPT-2. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.10:"` i `git log --oneline --grep="^F9.11:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowo uszkodzone pliki `safetensors` (zmienione bajty nagłówka i długości): zawsze `ValueError`, nigdy odczyt poza buforem ani duża alokacja.
+2. Prawdziwe wagi w osobnym katalogu cache: logity wobec torch na kilku wejściach, CPU i `gpu`, także z AMP. Dalszy trening i LoRA na wczytanym modelu działają.
+3. Tokenizer na kilkuset fragmentach tekstu w różnych językach wobec niezależnej implementacji.
+4. Przerwane pobieranie, zła suma i brak sieci: czytelny błąd i czysty cache.
+```
+
+#### F9.12 — zapis dla TensorBoard (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F9.12 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F9” w §6, opis F9.12 w §4, a w docs/STATUS.md D-262 i D-300 pkt 5.
+Zakres: lunarlearn/utils/loggers/, lunarlearn/train/callbacks/, extra `dev` w pyproject.toml, testy.
+
+1. Projekt API `SummaryWriter` i callbacka: nazwy metod jak w `torch.utils.tensorboard`, nazwy serii, częstość, co trafia do pliku domyślnie. Wyjaśnij, skąd callback bierze gradienty przed ich wyczyszczeniem. Jeśli wymaga to zmiany w `Trainer`, przedstaw wariant bez niej i z nią. Poczekaj na akceptację.
+2. Dopisz `tensorboard` do extra `dev` i zainstaluj go w środowisku `lunarlearn` (zgoda w D-300). Sprawdź, że wersje pozostałych pakietów się nie zmieniły. Biblioteka importuje się bez niego.
+3. Testy kodowania bez `tensorboard`: wektory CRC32C z RFC 3720 (32 bajty 0x00 → 0x8A9136AA, 0xFF → 0x62A8AB43, 0–31 → 0x46DD794E), maska CRC, varint z granicami 127 i 128, bajty małego zdarzenia zakodowane ręcznie, PNG odczytany przez Pillow.
+4. Testy z `EventAccumulator`: skalary (także NaN i inf), histogramy z sumą i liczbą elementów, obrazy, Unicode w nazwie, dwa pliki po wznowieniu. Nowsze wersje zamieniają skalary na tensory przy odczycie, więc sprawdź, pod czym je udostępniają.
+5. Testy callbacka: wszystkie kombinacje z §4. Trening z callbackiem daje bitowo te same wagi co bez niego. Koszt na GTX 1060 podaj w STATUS.md.
+Kontrola czułości: CRC bez maski, suma CRC z samej długości, krok zapisany jako float, histogram z przesuniętym kubełkiem, gradient przed `unscale`, numeracja od zera po wznowieniu, plik niedomknięty po wyjątku.
+```
+
+##### F9.12-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F9.12 na gałęzi rework: zapis dla TensorBoard. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F9” w §6, opis zadania w §4 i jego prompt.
+Zakres: commity z `git log --oneline --grep="^F9.12:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe skalary, histogramy (puste, stałe, z NaN, bardzo duże) i obrazy odczytane przez `EventAccumulator`.
+2. Pełny trening z AMP, akumulacją, walidacją i wznowieniem: serie zgodne z `history`, wagi bitowo jak bez callbacka.
+3. Plik czytany w trakcie treningu i po zabiciu procesu: wszystkie pełne rekordy są czytelne.
+```
+
+#### F9.13 — punkt kontrolny F9 (R)
+
+**Agent · effort:** Claude Code · xhigh, pod RTX 4090
+
+```text
+Punkt kontrolny po fazie F9 (zadanie F9.13). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
+Typ R: nie edytuj kodu biblioteki ani testów. Pod RTX 4090 tworzy i zatrzymuje właściciel (AGENTS.md §4.1, D-090).
+
+Kolejność (jak w F8.15): zacznij od pomiaru czasu zestawu CPU na wolnym komputerze (trzy przebiegi `pytest -n 4 --dist loadfile`, mediana, limit 120 s, i jeden zwykły `pytest`). Przed nim wolno tylko odczytać stan poda przez MCP i uruchomić `remote_gpu.py check`.
+Po pomiarze napisz właścicielowi, że może korzystać z komputera. Pełnej kontroli nie powtarzaj, jeśli ostatnia przeszła na tym samym kodzie. Gdy przebiegi na podzie się skończą, od razu napisz, że można go wyłączyć.
+
+Dodatkowo:
+- sprawdź kryterium fazy F9 (§4) punkt po punkcie, w tym brak `epsilon` w publicznym API i zgodność wag ResNet-18 i GPT-2 z torch;
+- sprawdź, czy K-984, K-999, K-1012, K-1020 i nowe K z F9 są zamknięte albo mają zadanie, a D-262 i D-300 są wdrożone i opisane;
+- na podzie: pełne `pytest -m gpu`, M2 i M3 z AMP i bez (czasy porównuj z F8.15 tylko na hoście z tym samym procesorem i `nproc`, inaczej powtórz bazę na kodzie F8.15, `54f8b9d`), VAE na MNIST na innym ziarnie, GAN Wasserstein z AMP (pominięte kroki), `GPT2(pretrained=True)`: logity wobec torch i tokeny na sekundę;
+- sonda wszystkich publicznych klas i funkcji z F9 na CPU i GPU skryptem poza repo;
+- oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził;
+- rozpisz F10 (Portfolio) na podstawie szkicu z §4: README, dokumentacja API, przykłady, benchmark wobec PyTorcha, GitHub Actions, W9. Przed rozpisaniem ustal z właścicielem licencję, język README i dokumentacji, narzędzie do dokumentacji API, hosting strony, zakres benchmarku, numer wersji i to, co repo publiczne ma zawierać (np. docs/STATUS.md, archiwa, AGENTS.md);
+- zaproponuj merge `rework` → `main` po F9. Sam go nie wykonuj;
+- przypomnij właścicielowi o zadaniach W, które dalej czekają, i o sesjach strony, od których zależą.
+Commit po akceptacji: "plan: checkpoint F9".
+```
+
 ### Dalej
 
-Prompty dla fazy F9 dopisze punkt kontrolny F8.15 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F9”
-nie ma — F8.15 nie został wykonany albo nie dokończył zadania.
+Prompty dla fazy F10 dopisze punkt kontrolny F9.13 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F10”
+nie ma — F9.13 nie został wykonany albo nie dokończył zadania.
 
 ### Dane dla strony (tor równoległy, poza kolejką)
 
@@ -2262,3 +2743,4 @@ Commit: "W{n}: ...".
 | 2027-01-01 | F8.13-C: Z-330. Nowe krótkie zadanie F8.13a (K-1051) po F8.13 i przed F8.15, bez osobnego przeglądu. F8.15 sprawdza też K-1051. | Właściciel przyjął propozycję (D-296). |
 | 2027-01-01 | F8.14: Z-331 i Z-332. Nowe krótkie zadanie F8.14a (K-1052, `ModelEMA` z LLaMA na GPU) po F8.14 i przed F8.15, bez osobnego przeglądu. F8.15 sprawdza też K-1052. Szybsze kodowanie BPE w szkicu F9. | Właściciel przyjął obie propozycje (D-298). |
 | 2027-01-01 | Z-332 przeniesiona ze szkicu F9 do F8.14a jako druga część zadania, osobnym commitem. | Polecenie właściciela (D-299). |
+| 2027-01-01 | Punkt kontrolny F8 (F8.15): szkic F9 zastąpiony tabelą F9.0–F9.13 i opisami zadań w §4 oraz sekcją „Faza F9” w §6 z promptami i przeglądami C. Pod RTX 4090 ma tylko F9.13. Nowe zasady w §2 (kombinacje z `Trainer`, przeglądy sesji [PLAN]), hook forward przeniesiony z V2 do F9.5, `zero_grad()` skreślone, T5 według publikacji poza planem, kandydaci na przykłady w szkicu F10. | Właściciel przyjął propozycję F8.15 (D-300). |

@@ -181,6 +181,8 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
   `mutate.py` blokuje `check.py affected` i `check.py full` oraz odwrotnie (kod 2). Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom kontrolę końcową.
 - `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
 - `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
+- **Pomiar na GTX 1060 (K-1012, D-300).** Po ok. 6 s ciągłej pracy sterownik obniża zegary karty (1556 → 759 MHz) i krok trwa ok. 3× dłużej. Mierz w osobnych procesach krótszych niż ok. 5 s pracy GPU, każdy model i tryb AMP osobno.
+  Czasu z dłuższego przebiegu (trening, test `slow`) nie porównuj z innym. Na RTX 4090 tego nie ma.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
 - Niezależne odczyty i wyszukiwania wysyłaj równolegle. Claude Code: na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
 - **Codex: czekanie na procesy (D-238).** Nie dostajesz powiadomienia o końcu procesu, a każde sprawdzenie wysyła cały kontekst od nowa. Najpierw zrób całą pracę, która nie zależy od wyniku.
@@ -205,7 +207,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
    - wartości wyliczone ręcznie / wzory z publikacji, gdy nie ma odpowiednika;
    - testy właściwości: kształty, determinizm przy stałym seedzie, niezmienniki.
    Nigdy nie wpisuj do testu „oczekiwanej” wartości skopiowanej z wyjścia testowanego kodu.
-4. `torch` i `sklearn` są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `lunarlearn/`.
+4. `torch`, `sklearn` i `tensorboard` (od F9.12, D-300) są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `lunarlearn/`.
 5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
