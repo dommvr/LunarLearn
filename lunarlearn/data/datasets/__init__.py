@@ -22,6 +22,7 @@ from .datasets import (
     load_stl10,
     load_ag_news,
     load_tiny_shakespeare,
+    load_tiny_stories,
     load_oxford_iiit_pet,
     load_voc2007_detection
 )
@@ -50,6 +51,7 @@ __all__ = [
     "load_stl10",
     "load_ag_news",
     "load_tiny_shakespeare",
+    "load_tiny_stories",
     "load_oxford_iiit_pet",
     "load_voc2007_detection"
 ]

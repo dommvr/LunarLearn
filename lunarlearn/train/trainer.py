@@ -3,11 +3,14 @@ from copy import deepcopy
 from functools import partial
 from numbers import Integral, Real
 
+from lunarlearn.core import Tensor
 from lunarlearn.nn.module import _StateLoad
 from lunarlearn.nn.layers.base_layer import BaseLayer
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.regularizers.base_regularizer import _check_penalty_roles
+from lunarlearn.nn.regularizers.composite import CompositeRegularizer
+from lunarlearn.nn.regularizers.information_bottleneck import InformationBottleneck
 from lunarlearn.train.scheduler_manager import SchedulerManager 
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
@@ -15,6 +18,48 @@ from lunarlearn.utils.bar import bar
 from lunarlearn.train.utils.utils import accuracy, _accuracy_counts
 from lunarlearn.train.metrics.metric import _configure_metrics, _EpochMetrics
 from lunarlearn.amp import amp
+
+
+def _batch_loss_fn(loss_fn, preds, y, main_loss):
+    """Reuse the actual loss graph, including AMP casts and any random draws."""
+    def evaluate(outputs, targets):
+        if outputs is preds and targets is y:
+            return main_loss
+        return loss_fn(outputs, targets)
+
+    return evaluate
+
+
+def _with_local_penalties(reg):
+    """Treat one batch or latent penalty as a sum with one term (K-1035, K-1038).
+
+    A single penalty of this kind returns only its own value, while a sum
+    also visits the weights and adds their layer and parameter penalties.
+    The wrapper lives for one call, so Trainer.regularizer and its saved
+    state remain those of the penalty set by the user.
+    """
+    if isinstance(reg, CompositeRegularizer):
+        return reg
+    return CompositeRegularizer([reg], getattr(reg, "combine_mode", "override"))
+
+
+def _check_tracked_input(reg, X):
+    """Reject inputs that a penalty with needs_input_grad cannot differentiate.
+
+    Raises:
+        TypeError: If X is not one Tensor or array, or is not floating point.
+    """
+    terms = getattr(reg, "regularizers", ())
+    name = type(next((r for r in terms if getattr(r, "needs_input_grad", False)), reg)).__name__
+    if not isinstance(X, Tensor) and not backend.is_array(X):
+        raise TypeError(
+            f"{name} differentiates with respect to the model input, so X must be one Tensor or array "
+            f"of shape (B, ...), got {type(X).__name__}. Join the inputs into one Tensor and split it "
+            f"inside the model, or train without {name}."
+        )
+    if X.dtype.kind != "f":
+        raise TypeError(f"{name} needs floating-point input, got {X.dtype}.")
+
 
 class Trainer:
     """Train a classifier and record training and validation metrics by epoch.
@@ -316,7 +361,28 @@ class Trainer:
         self.callbacks = callbacks
 
     def regularization(self, reg):
-        """Attach a global regularizer (e.g., model.regularization(L1(1e-4)))."""
+        """Set the global penalty added once per batch before loss scaling.
+
+        Args:
+            reg (callable or None): A scalar penalty called as reg(model), or
+                None to disable it. With needs_batch=True, Trainer calls
+                reg.batch_loss(model, X, y, preds, loss_fn) instead. These
+                are the current inputs, targets, main predictions and main
+                loss function, excluding auxiliary heads and other penalties.
+                Calling loss_fn(preds, y) reuses the computed main loss.
+                With needs_input_grad=True the forward uses a tracked copy
+                of the floating-point input (B, ...), which must be one
+                Tensor or array.
+
+        A BaseRegularizer also activates the weight penalties set as
+        layer.regularizer and param.regularizer, once per weight. In the
+        'override' combine_mode a local penalty replaces the global weight
+        penalty, and a parameter penalty replaces that of its layer. In
+        'additive' mode they add up. Batch penalties and InformationBottleneck
+        are not weight penalties, so local penalties never replace them: they
+        count once per batch. This holds for one such penalty and for a sum
+        with other terms.
+        """
         self.regularizer = reg
 
     def normalization(self, norm):
@@ -336,6 +402,9 @@ class Trainer:
             amp.step_if_ready(self.optimizer, modules)
             if hasattr(self.regularizer, "_project_model"):
                 self.regularizer._project_model(self.model)
+            elif getattr(self.regularizer, "needs_batch", False):
+                # A batch penalty without BaseRegularizer still activates local constraints.
+                _with_local_penalties(self.regularizer)._project_model(self.model)
             self.trained_steps += 1
         self._clear_group(modules)
 
@@ -361,6 +430,8 @@ class Trainer:
             batch = next(iterator, None)
             if batch is None:
                 return  # The epoch loop reports an empty loader.
+            if getattr(self.regularizer, "needs_input_grad", False):
+                _check_tracked_input(self.regularizer, batch[0])
             backend.set_seed(int(backend.xp.random.randint(2**31 - 1)))
             self.model.eval()
             with backend.no_grad():
@@ -409,9 +480,12 @@ class Trainer:
         An initialized model needs no preview. One-shot iterators are never
         consumed early, so initialize the model explicitly before training
         if callbacks need its parameters before the first forward pass.
-        Then, still before on_train_start, an output penalty (for example
-        Activity) set as a layer or parameter regularizer raises TypeError,
-        with or without a global regularizer (D-136).
+        Then, still before on_train_start, an output penalty, a batch penalty
+        or InformationBottleneck set as the regularizer of a layer, container
+        or parameter raises TypeError, also as a term of a sum and with or
+        without a global regularizer (D-136). So does an output penalty in the
+        global regularizer. Parameter penalties of a lazy layer that a one-shot
+        iterator leaves uninitialized are not visible to this check.
 
         Each epoch uses the schedulers that the optimizer, layers, parameters
         and auxiliary heads, with their layers and parameters, hold after
@@ -466,12 +540,13 @@ class Trainer:
 
         Returns:
             None. Each completed epoch appends a record to `history`.
+            The learning rate is captured before on_epoch_end hooks run.
             Named scores use metric.value() after all batches of each pass.
             Validation keys have a val_ prefix and are None without validation.
 
         Raises:
-            TypeError: If an output penalty is a layer or parameter regularizer,
-                before on_train_start. Set it as layer.activity_regularizer.
+            TypeError: For a misplaced penalty, or an input that is not one
+                floating-point Tensor or array when computing an input Jacobian.
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
@@ -484,7 +559,7 @@ class Trainer:
 
         self._initialize_lazy_layers(train_loader)
         # Parameter penalties of lazy layers exist only after initialization.
-        _check_penalty_roles(modules)
+        _check_penalty_roles(modules, self.regularizer)
         self._run_hooks("on_train_start")
         start_epoch = self.trained_epochs
 
@@ -519,6 +594,13 @@ class Trainer:
                         # initialization, must not reach this loss (D-135).
                         modules.pop_activity_penalties()
 
+                        # Start a fresh leaf before building the graph. The loader
+                        # may reuse its tensor, even across checkpoint replays.
+                        reg = self.regularizer
+                        if reg is not None and getattr(reg, "needs_input_grad", False):
+                            _check_tracked_input(reg, X)
+                            X = Tensor(X, dtype=X.dtype, requires_grad=True)
+
                         # Forward
                         with amp.autocast(enabled=train_amp):
                             if self.deep_supervision is None:
@@ -537,8 +619,16 @@ class Trainer:
                         batch_loss, acc, weight = self._batch_scores(preds, y, loss, epoch_metrics)
 
                         # Regularization
-                        if self.regularizer is not None:
-                            loss += self.regularizer(self.model)
+                        if reg is not None:
+                            if getattr(reg, "needs_batch", False):
+                                loss += _with_local_penalties(reg).batch_loss(
+                                    self.model, X, y, preds, _batch_loss_fn(self.loss_fn, preds, y, main_loss)
+                                )
+                            elif isinstance(reg, InformationBottleneck):
+                                # Called alone, it returns only the KL term of the model.
+                                loss += _with_local_penalties(reg)(self.model)
+                            else:
+                                loss += reg(self.model)
                         # Output penalties of this forward, scaled with the loss (D-127).
                         for penalty in modules.pop_activity_penalties():
                             loss = loss + penalty
@@ -593,14 +683,15 @@ class Trainer:
                 metric = val_loss if val_loss is not None else progress_bar.epoch_avg_loss
                 self.scheduler_manager.step(metric=metric)
 
-                # History logging
+                # A hook may mutate the optimizer's scalar array in place.
+                rate = self.optimizer.learning_rate
                 self.history.add(
                     epoch=epoch + 1,
                     loss=progress_bar.epoch_avg_loss,
                     acc=progress_bar.epoch_avg_acc,
                     val_loss=val_loss,
                     val_acc=val_acc,
-                    lr=self.optimizer.learning_rate,
+                    lr=rate.copy() if hasattr(rate, "copy") else rate,
                     time=progress_bar.epoch_time,
                     scale=amp.STATE.scaler.scale,
                     **scores,

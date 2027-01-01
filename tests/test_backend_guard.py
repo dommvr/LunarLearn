@@ -8,6 +8,7 @@ import pytest
 _PACKAGE = Path(__file__).resolve().parents[1] / "lunarlearn"
 _BACKEND = _PACKAGE / "core/backend/backend.py"
 _STATE = {
+    "CUSTOM_KERNELS",
     "xp", "USING", "SEED", "DTYPE", "C_DTYPE", "GLOBAL_DTYPE", "MIXED_PRECISION",
     "SCALING_FACTOR", "AUTOGRAD_ENABLED", "_CUPY_SEED_PENDING", "SAFE_FACTOR",
 }

@@ -12,6 +12,7 @@ from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.nn.transformer import MultiHeadAttention
 from lunarlearn.train.finetuning import LoRAParameter, apply_lora
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -55,6 +56,61 @@ class _Tied(Module):
             self.head.initialize(hidden.shape[1:])
             self.head.W = self.embedding.W
         return self.head(hidden)
+
+
+def test_tied_freeze_through_either_owner(ops_backend):
+    model = _Tied()
+    ids = Tensor([[1, 2, 1]], dtype=np.int64)
+    model(ids)
+    apply_lora(model, rank=2, alpha=3, target_attributes=["W"])
+    w = model.head.W
+    w.B.data.fill(0.125)
+    assert model.embedding.W is w
+    base = to_torch(w.param.data)
+    for frozen in (True, False, True):
+        model.zero_grad()
+        model.embedding.W.param.frozen = frozen
+        assert model.head.W.param.frozen is frozen
+        base.grad = None
+        base.requires_grad_(not frozen)
+        a, b = [to_torch(p.data, requires_grad=True) for p in (w.A, w.B)]
+        effective = base + 1.5 * (b @ a)
+        expected = effective[to_torch(ids)] @ effective.T
+        actual = model(ids)
+        assert_close_torch(actual, expected)
+        actual.sum().backward()
+        expected.sum().backward()
+        assert_close_torch(w.A.grad, a.grad)
+        assert_close_torch(w.B.grad, b.grad)
+        if frozen:
+            assert w.param.grad is base.grad is None
+        else:
+            assert_close_torch(w.param.grad, base.grad)
+
+
+@pytest.mark.parametrize("checkpointed", [False, True])
+def test_lora_before_frozen_block(ops_backend, checkpointed):
+    from lunarlearn.core.tensor import checkpoint
+
+    projection, block = Dense(3, bias=False), Dense(2)
+    projection.initialize((4,))
+    block.initialize((3,))
+    apply_lora(projection, rank=2, alpha=4, target_attributes=["W"])
+    w = projection.W
+    w.B.data[:] = ops_backend.xp.asarray(np.random.randn(*w.B.shape))
+    block.freeze()
+    x = Tensor(np.random.randn(2, 4), requires_grad=True)
+    tx, a, b = [to_torch(t.data, requires_grad=True) for t in (x, w.A, w.B)]
+    base, matrix, bias = [to_torch(p.data).requires_grad_(False) for p in (w.param, block.W, block.b)]
+    expected = tx @ (base + 2 * (b @ a)).T @ matrix.T + bias
+    hidden = projection(x)
+    actual = checkpoint(block, hidden) if checkpointed else block(hidden)
+    assert_close_torch(actual, expected)
+    (actual ** 2).sum().backward()
+    (expected ** 2).sum().backward()
+    for p, ref in ((x, tx), (w.A, a), (w.B, b)):
+        assert_close_torch(p.grad, ref.grad)
+    assert w.param.grad is block.W.grad is block.b.grad is None
 
 
 @pytest.mark.parametrize("layout", [

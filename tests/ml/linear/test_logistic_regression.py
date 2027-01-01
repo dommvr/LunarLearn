@@ -393,3 +393,112 @@ def test_some_or_no_steps_are_not_an_error(lunar, amp, device):
     assert model.n_iter_ == 0
     np.testing.assert_array_equal(_as_numpy(model.W), 0)
     np.testing.assert_allclose(_as_numpy(model.predict_proba(X)), 1 / 3, rtol=1e-3)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("outer_step", [False, True])
+def test_interrupted_amp_fit(lunar, amp, outer_step):
+    from lunarlearn.ml.linear import LogisticRegression
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    class Broken(SGD):
+        def step(self, params):
+            raise RuntimeError("interrupted optimizer")
+
+    X, y = _tensors(2)
+    model = LogisticRegression(max_iter=2).fit(X, y)
+    weights = model.W
+    state = amp.STATE
+    if outer_step:
+        with amp.autocast():
+            amp.scale_loss(weights.to_compute().sum()).backward()
+        assert amp.unscale_grads(model)
+        pending = state.unscaled.copy()
+        steps = state.scaler.good_steps
+
+    model.optim = Broken
+    with pytest.raises(RuntimeError, match="interrupted optimizer"):
+        model.fit(X, y)
+    assert model.W is weights
+    if outer_step:
+        assert amp.STATE is state and state.loss_scaled
+        assert state.unscaled == pending and not state.stepped
+        assert state.scaler.good_steps == steps
+        amp.update_scale()
+    _assert_iteration_finished(amp)
+
+    model.optim = SGD
+    model.fit(X, y)
+    assert model.n_iter_ == 2 and model.W is not weights
+    _assert_iteration_finished(amp)
+
+
+@pytest.mark.gpu
+def test_successful_fit_preserves_amp_step(lunar, amp):
+    from lunarlearn.ml.linear import LogisticRegression
+
+    X, y = _tensors(2)
+    with amp.autocast():
+        amp.scale_loss(lunar.Tensor([1.0], requires_grad=True).sum()).backward()
+    state = amp.STATE
+    LogisticRegression(max_iter=1).fit(X, y)
+    assert amp.STATE is state and state.loss_scaled
+    assert not state.unscaled and not state.stepped
+    assert state.scaler.good_steps == 0
+    amp.update_scale()
+
+
+@pytest.mark.gpu
+def test_ctrl_c_during_an_amp_step(lunar, amp):
+    from lunarlearn.ml.linear import LogisticRegression
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    class Stop(BaseException):
+        """Like KeyboardInterrupt, but it does not stop pytest."""
+
+    class Interrupted(SGD):
+        def step(self, params):
+            raise Stop
+
+    X, y = _tensors(2)
+    model = LogisticRegression(max_iter=2).fit(X, y)
+    weights = model.W
+    model.optim = Interrupted
+    with pytest.raises(Stop):
+        model.fit(X, y)
+    assert model.W is weights
+    _assert_iteration_finished(amp)
+    model.optim = SGD
+    assert model.fit(X, y).n_iter_ == 2
+
+
+@pytest.mark.gpu
+def test_pending_step_keeps_autocast_dtype(lunar, amp, monkeypatch):
+    from lunarlearn.core import ops
+    from lunarlearn.ml.linear import LogisticRegression
+
+    X, y = _tensors(2)
+    matmul = ops.matmul
+    dtypes = []
+
+    def record(*args, **kwargs):
+        result = matmul(*args, **kwargs)
+        dtypes.append(result.data.dtype)
+        return result
+
+    monkeypatch.setattr(ops, "matmul", record)
+    with amp.autocast(dtype=np.float32):
+        reference = LogisticRegression(max_iter=1).fit(X, y)
+        assert dtypes == [np.float32]
+        state = amp.STATE
+        state.scaler.scale = 512
+        amp.scale_loss(lunar.Tensor([1.0], requires_grad=True).sum()).backward()
+        steps = state.scaler.good_steps
+        model = LogisticRegression(max_iter=1).fit(X, y)
+        assert dtypes == [np.float32, np.float32]
+        assert amp.STATE is state and state.loss_scaled and state.compute_dtype == np.float32
+        assert state.scaler.scale == 512 and state.scaler.good_steps == steps
+        assert not state.unscaled and not state.stepped
+        np.testing.assert_array_equal(_as_numpy(model.W), _as_numpy(reference.W))
+        np.testing.assert_array_equal(_as_numpy(model.b), _as_numpy(reference.b))
+    amp.update_scale()

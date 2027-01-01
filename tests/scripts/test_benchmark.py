@@ -7,6 +7,21 @@ import pytest
 from scripts import benchmark
 
 
+@pytest.mark.parametrize("args, expected", [([], "on"), (["--kernels", "off"], "off")])
+def test_kernel_selection_applies_to_measurement_and_json(lunar, tmp_path, monkeypatch, args, expected):
+    seen = []
+
+    def measure(*args):
+        seen.append(benchmark.backend.CUSTOM_KERNELS)
+        return []
+
+    monkeypatch.setattr(benchmark, "run_ops", measure)
+    path = tmp_path / "kernels.json"
+    benchmark.main(["--quick", "--suite", "ops", "--output", str(path), *args])
+    assert seen == [expected == "on"]
+    assert json.loads(path.read_text(encoding="utf-8"))["settings"]["kernels"] == expected
+
+
 def test_quick_mode_writes_complete_json(lunar, tmp_path):
     output = tmp_path / "bench.json"
     benchmark.main(["--quick", "--output", str(output)])
@@ -34,6 +49,22 @@ def test_quick_mode_writes_complete_json(lunar, tmp_path):
             assert entry[key]["n"] == document["settings"]["repeats"]
         # GPU event times exist only on the GPU.
         assert entry.get("forward_gpu", entry.get("step_gpu")) is None
+
+
+def test_fusion_cases_and_attention_profile(lunar, tmp_path):
+    output = tmp_path / "fusions.json"
+    names = ["rotary", "gelu", "swish", "swiglu"]
+    benchmark.main(["--quick", "--suite", "ops", "--ops", *names, "--output", str(output)])
+    entries = json.loads(output.read_text(encoding="utf-8"))["ops"]
+    assert {row["op"] for row in entries} == set(names)
+    for row in entries:
+        assert row["forward"]["median_ms"] > 0 and row["backward"]["median_ms"] > 0
+
+    benchmark.main(["--quick", "--profile", "m3", "--output", str(output)])
+    model, = json.loads(output.read_text(encoding="utf-8"))["models"]
+    categories = {c["category"]: c for c in model["profile"]["categories"]}
+    for name in ("attention scores", "softmax", "matmul"):
+        assert categories[name]["host_ms_per_step"] > 0
 
 
 def test_profile_restores_library_functions(lunar, tmp_path):

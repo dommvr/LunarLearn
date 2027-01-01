@@ -17,8 +17,7 @@ class RNN(RecurrentBase):
 
     Args:
         hidden_size (int): Number of hidden units.
-        return_sequences (bool, optional): Return full sequence or only last state.
-            Defaults to False.
+        return_sequences (bool): Return all steps instead of terminal states (default False).
         activation (str, optional): Activation function (default: `"tanh"`).
         w_init (str, optional): Weight initialization method. Defaults to `"auto"`.
         uniform (bool, optional): Use uniform initialization. Defaults to False.
@@ -28,11 +27,40 @@ class RNN(RecurrentBase):
             Defaults to 1.0.
         zero_bias (bool): Initialize ordinary biases to zero (default True).
         bias (bool): Include bias parameters (default True).
+        bidirectional (bool): Process both directions with independent weights
+            and recurrent dropout masks (default False).
+
+    For x shaped (B, T, F), each direction applies the same RNNCell equations
+    in its own time order. Following Schuster and Paliwal (1997), the two
+    directions use separate recurrences. We concatenate their hidden states:
+    y[t] = concat(h_forward[t], h_reverse[t]) or, for terminal output,
+    y = concat(h_forward[T-1], h_reverse[0]). All T steps include any padding.
+    Unlike PyTorch, the final state is optional and a single direction has no
+    leading direction axis.
+
+    Returns:
+        Tensor of shape (B, T, D*H) or (B, D*H), where H is hidden_size and
+        D is 1 or 2. With return_state=True, also return h,
+        shaped like initial_state: (B, H) or (2, B, H), forward then reverse.
+
+    Raises:
+        ValueError: For stateful bidirectional use, invalid initial state shape
+            or recurrent_keep_prob outside (0, 1].
+
+    Example:
+        >>> from lunarlearn.core import ops
+        >>> layer = RNN(8, bidirectional=True)
+        >>> y, h = layer(ops.zeros((3, 5, 4)), return_state=True)
+        >>> y.shape, h.shape
+        ((3, 16), (2, 3, 8))
     """
     def __init__(self, hidden_size, return_sequences=False, activation="tanh",
                  w_init="auto", uniform=False, gain=1,
-                 stateful=False, recurrent_keep_prob=1.0, zero_bias=True, bias=True):
-        cell = RNNCell(hidden_size, activation, w_init, uniform, gain,
-                       zero_bias=zero_bias, bias=bias)
-        super().__init__(cell, hidden_size, return_sequences,
-                         stateful=stateful, recurrent_keep_prob=recurrent_keep_prob)
+                 stateful=False, recurrent_keep_prob=1.0, zero_bias=True, bias=True,
+                 bidirectional=False):
+        options = dict(zero_bias=zero_bias, bias=bias)
+        args = (hidden_size, activation, w_init, uniform, gain)
+        cell = RNNCell(*args, **options)
+        reverse = RNNCell(*args, **options) if bidirectional else None
+        super().__init__(cell, hidden_size, return_sequences, stateful=stateful,
+                         recurrent_keep_prob=recurrent_keep_prob, cell_reverse=reverse)

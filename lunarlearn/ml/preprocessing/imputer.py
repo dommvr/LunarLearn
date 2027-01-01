@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, TransformMixin, _check_fitted, _check_X
+from lunarlearn.ml.base import Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X, _mean_scale
 from lunarlearn.core import Tensor
 
 
@@ -57,7 +57,7 @@ class Imputer(Estimator, TransformMixin):
         ------
         ValueError
             If X is empty, has a wrong shape or infinity, or if strategy="constant" has no
-            fill_value.
+            fill_value, or if a replacement is not finite.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -74,6 +74,11 @@ class Imputer(Estimator, TransformMixin):
                     raise ValueError("fill_value must be set when strategy='constant'.")
                 stats.fill(self.fill_value)
             else:
+                if self.strategy == "mean":
+                    # Choose divisors for all features together. Missing entries
+                    # contribute no magnitude and stay NaN for the masks below.
+                    scale = _mean_scale(xp.where(xp.isnan(X_arr), 0, X_arr).T)
+                    X_arr = X_arr / scale
                 for j in range(n_features):
                     col = X_arr[:, j]
                     mask = ~xp.isnan(col)
@@ -94,6 +99,10 @@ class Imputer(Estimator, TransformMixin):
                         idx = counts.argmax()
                         stats[j] = uniq[idx]
 
+                if self.strategy == "mean":
+                    stats *= scale
+
+            _check_finite_state(self, statistics_=stats)
             self.n_features_ = n_features
             self.statistics_ = stats
 

@@ -156,9 +156,21 @@ _DIVERGING = [
         wrong={"lr": 0.5},
     ),
 ]
+# Subtraction overflows when the one negative sample is far from the mean.
+_EXTREMES = np.ones((60, 2))
+_EXTREMES[0, 0] = -1
+_LIMITS = [
+    Case("preprocessing.StandardScaler", X=_EXTREMES, scale=3e38, methods=("transform",)),
+    Case("preprocessing.MinMaxScaler", X=_EXTREMES, scale=3e38, methods=("transform",)),
+    Case("preprocessing.Imputer", kwargs={"strategy": "constant", "fill_value": 1.0},
+         wrong={"fill_value": np.inf}, methods=("transform",)),
+    Case("neighbors.BaseKNeighbors", _Y, X=_EXTREMES, scale=3e38, methods=()),
+    Case("neighbors.KNNClassifier", _CODES, X=_EXTREMES, scale=3e38, methods=_PROBABILITIES),
+    Case("neighbors.KNNRegressor", _Y, X=_EXTREMES, scale=3e38),
+]
 _CASES = {
     f"{case.path.rpartition('.')[2]}-{kind}": case
-    for kind, cases in (("scale", _SCALED), ("lr", _DIVERGING))
+    for kind, cases in (("scale", _SCALED), ("lr", _DIVERGING), ("limit", _LIMITS))
     for case in cases
 }
 
@@ -174,19 +186,13 @@ WITHOUT_CHECK = {
     "ensemble.RandomForestClassifier": _TREES,
     "ensemble.RandomForestRegressor": _TREES,
     "naive_bayes.BernoulliNB": "it counts samples, so the data have no influence on the size",
-    "neighbors.BaseKNeighbors": "base class of both KNN classes",
-    "neighbors.KNNClassifier": "the state is the data and their mean",
-    "neighbors.KNNRegressor": "the state is the data and their mean",
     "preprocessing.Binarizer": "no state from the values",
-    "preprocessing.Imputer": _FROM_VALUES,
     "preprocessing.LabelEncoder": _NO_ARITHMETIC,
     "preprocessing.MaxAbsScaler": _NO_ARITHMETIC,
-    "preprocessing.MinMaxScaler": _FROM_VALUES,
     "preprocessing.Normalizer": "no state from the values",
     "preprocessing.OneHotEncoder": _NO_ARITHMETIC,
     "preprocessing.PolynomialFeatures": "no state from the values",
     "preprocessing.RobustScaler": _FROM_VALUES,
-    "preprocessing.StandardScaler": "divides by the largest deviation before squaring",
     "tree.DecisionTreeClassifier": _TREES,
     "tree.DecisionTreeRegressor": _TREES,
 }
@@ -255,6 +261,8 @@ def test_new_estimator_stays_not_fitted(lunar, request, name, device):
     case = _CASES[name]
     model = case.build()
     case.fail(model)
+    if case.path == "neighbors.BaseKNeighbors":
+        assert model.mean_ is model.X_train is model.y_train is None
     for method in case.methods:
         with pytest.raises(RuntimeError, match="not fitted"):
             getattr(model, method)(_floats(case.X))
@@ -361,25 +369,27 @@ def test_infinite_square_of_a_single_feature(lunar, request, name, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-def test_infinite_mean_of_gaussian_nb(lunar, request, device):
-    # The exception for a variance of 0 (D-167) does not cover the means.
+def test_infinite_variance_of_gaussian_nb(lunar, request, device):
+    # The means fit in float32, but the within-class variances exceed 1e72.
     _use(lunar, request, device)
     model = _build("naive_bayes.GaussianNB")
     with pytest.raises(ValueError) as info:
         _fit(model, 3e37 * _X / np.abs(_X).max() + 3e38, _CODES)
-    _assert_message(str(info.value), model, ["theta_"])
+    _assert_message(str(info.value), model, ["var_"])
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", ["PCA", "LDA", "IncrementalPCA"])
-def test_infinite_mean_before_a_decomposition(lunar, request, name, device):
+def test_overflow_in_decomposition(lunar, request, name, device):
     # LAPACK raises LinAlgError for infinite matrices, and the GPU returns NaN.
     _use(lunar, request, device)
     model = _build(f"decomp.{name}")
     with pytest.raises(ValueError) as info:
         _fit(model, 3e37 * _X / np.abs(_X).max() + 3e38, _CODES if name == "LDA" else None)
-    _assert_message(str(info.value), model, ["mean_", "cov_"])
+    # PCA squares the singular values after centering with a finite mean.
+    attributes = ["explained_variance_"] if name == "PCA" else ["mean_", "cov_"]
+    _assert_message(str(info.value), model, attributes)
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
@@ -862,3 +872,56 @@ def test_estimators_without_a_check_stay_finite(lunar, contract):
             assert np.isfinite(values).all(), name
         for node in getattr(each, "_nodes", []):
             assert np.isfinite(node.value).all()
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("name", ["StandardScaler", "MinMaxScaler", "Imputer", "KNNClassifier", "KNNRegressor"])
+def test_large_representable_mean(lunar, request, device, name):
+    from sklearn import impute, neighbors, preprocessing
+
+    _use(lunar, request, device)
+    # Quantize once so both implementations see the same inputs.
+    X = np.column_stack([np.linspace(1e37, 3e37, 60), np.arange(60), np.full(60, 3e37)])
+    X = X.astype("f4").astype("f8")
+    if name.startswith("KNN"):
+        classifier = name == "KNNClassifier"
+        y = _CODES if classifier else _Y
+        cls = neighbors.KNeighborsClassifier if classifier else neighbors.KNeighborsRegressor
+        ref = cls(n_neighbors=1, algorithm="kd_tree").fit(X, y)
+        model = _fit(_build("neighbors." + name, n_neighbors=1), X, y)
+        np.testing.assert_allclose(_as_numpy(model.mean_), X.mean(axis=0), rtol=2e-6)
+        np.testing.assert_allclose(_as_numpy(model.predict(X.tolist())), ref.predict(X), rtol=2e-6)
+    else:
+        if name == "Imputer":
+            X[::4, 0] = np.nan
+            ref, attrs = impute.SimpleImputer(), ["statistics_"]
+        elif name == "StandardScaler":
+            ref, attrs = preprocessing.StandardScaler(), ["mean_", "scale_"]
+        else:
+            ref, attrs = preprocessing.MinMaxScaler(), ["data_range_", "scale_"]
+        ref.fit(X)
+        model = _fit(_build("preprocessing." + name), X)
+        for key in attrs:
+            np.testing.assert_allclose(_as_numpy(getattr(model, key)), getattr(ref, key), rtol=2e-6)
+    _assert_finite(model)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("n", [3, 127, 1000])
+def test_means_at_the_end_of_the_range(lunar, request, device, n):
+    from sklearn.preprocessing import StandardScaler
+
+    _use(lunar, request, device)
+    limit = float(np.finfo("f4").max)
+    t = np.linspace(0, 1, n)
+    X = np.column_stack([-limit * (0.8 + 0.2 * t), limit * (2 * t - 1), np.full(n, 3e38), t])
+    X = X.astype("f4").astype("f8")
+    ref = StandardScaler().fit(X)
+    model = _fit(_build("preprocessing.StandardScaler"), X)
+    # The mean of the second column is near 0, so compare with the size of the features.
+    error = np.abs(_as_numpy(model.mean_).astype("f8") - ref.mean_) / np.abs(X).max(axis=0)
+    assert error.max() < 2e-7
+    np.testing.assert_allclose(_as_numpy(model.scale_), ref.scale_, rtol=2e-6)
+    # Scaling by a power of two adds no rounding, so the mean of equal numbers is exact.
+    assert _as_numpy(model.mean_)[2] == X[0, 2]

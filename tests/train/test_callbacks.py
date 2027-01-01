@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from functools import partial
 
 import numpy as np
 import pytest
@@ -17,9 +18,12 @@ from lunarlearn.data.dataloader.datasets import ArrayDataset
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm, Conv2D, Dense, Dropout
 from lunarlearn.nn.loss import CrossEntropy
+from lunarlearn.nn.normalization import WeightNorm
 from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train import callbacks
 from lunarlearn.train.callbacks import EarlyStopping, ModelCheckpoint, gradient_check
+from lunarlearn.train.finetuning import add_adapter, add_prompt, apply_bitfit, apply_lora
+from lunarlearn.train.models.nlp import GPT2
 from lunarlearn.train.trainer import Trainer
 from tests.helpers import assert_close_torch, numeric_grad
 
@@ -691,3 +695,71 @@ def test_gradient_check_nonfinite_loss(offset):
     model, x, y, loss_fn = _small_gradient_mlp(1.0)
     np.random.seed(42)
     assert gradient_check(model, x, y, lambda pred, target: loss_fn(pred, target) + offset) is False
+
+
+@pytest.mark.parametrize("freeze", ["module", "weight", "layer"])
+def test_gradient_check_freezing(monkeypatch, freeze):
+    first, last = Dense(1), Dense(1)
+    model = Sequential(first, last)
+    x, y = Tensor([[1.0]]), Tensor([[0.0]])
+    model(x)
+    for param in model.parameters():
+        param.data.fill(1)
+    if freeze == "module":
+        first.freeze()
+    elif freeze == "weight":
+        first.W.frozen = True
+    else:
+        first.frozen = True
+
+    assert gradient_check(model, x, y, _loss)
+    # Both weights affect the loss. Disconnect only one trainable weight.
+    weight = first.W if freeze == "layer" else last.W
+    monkeypatch.setattr(weight, "to_compute", lambda: Tensor(weight.data))
+    assert not gradient_check(model, x, y, _loss)
+
+
+def _weight_norm(model):
+    # Train only the scale g of the first weight, with its direction frozen.
+    model.freeze()
+    weight = model.modules()[1].W
+    WeightNorm(weight).g.frozen = False
+    return model
+
+
+@pytest.mark.parametrize("wrap,language_model", [
+    pytest.param(partial(apply_lora, rank=2), True, id="lora"),
+    pytest.param(apply_bitfit, True, id="bitfit"),
+    pytest.param(partial(add_adapter, d_model=8, bottleneck=3), True, id="adapter"),
+    pytest.param(partial(add_prompt, n_tokens=2, d_model=8), True, id="prompt"),
+    pytest.param(_weight_norm, False, id="weight-norm"),
+])
+def test_gradient_check_covers_every_trained_weight(wrap, language_model):
+    rng = np.random.default_rng(3)
+    if language_model:
+        model = GPT2(vocab_size=7, d_model=8, n_heads=2, n_layers=1, max_len=8, keep_prob=1.0)
+        x = Tensor(rng.integers(1, 7, size=(2, 4)), dtype="int64")
+    else:
+        model = Sequential(Dense(3, activation="tanh"), Dense(2))
+        x = Tensor(rng.normal(size=(3, 4)))
+    model(x)
+    model = wrap(model)
+    named = [(name, p) for name, p in model.named_parameters() if not p.frozen]
+    for _, p in named:
+        # LoRA and adapters start with zero factors, which hide the gradient of the others.
+        p.data[...] += rng.normal(0, 0.3, p.shape)
+    projection = Tensor(rng.normal(size=model(x).shape))
+
+    def check():
+        return gradient_check(model, x, None, lambda out, _: (out * projection).sum(), num_checks=2)
+
+    assert check()
+    for name, p in named:
+        if name.endswith(".bk"):
+            continue  # One vector added to every key shifts all scores of a query, so its gradient is 0.
+        copy = p._compute_copy
+        # The same value with a gradient 1% too large.
+        p._compute_copy = lambda copy=copy, p=p: copy() * 1.01 - Tensor(0.01 * p.data)
+        assert not check(), name
+        del p._compute_copy
+    assert named and check()

@@ -84,7 +84,7 @@ Lokalna karta to GTX 1060 (Pascal, bez Tensor Cores). Cięższe przebiegi idą n
 Agent pracuje lokalnie, a pod służy tylko do uruchamiania komend. `scripts/remote_gpu.py` kopiuje drzewo robocze,
 razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commity i STATUS.md zostają lokalnie.
 **Pod tworzy, zatrzymuje i usuwa tylko właściciel (D-090).** Przed zadaniem z podem właściciel tworzy nowy pod na Network Volume
-ze środowiskiem i zapisuje jego ID i adres. Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
+ze środowiskiem i zapisuje jego ID i adres albo podaje je agentowi w wiadomości `[POD]` (niżej). Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
 tylko do odczytu stanu i adresu poda. Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
 Nazwy narzędzi MCP sprawdzone przy konfiguracji zapisuje STATUS.md („Środowisko zdalnego GPU”).
 Claude Code może uruchamiać `scripts/remote_gpu.py` zarówno w PowerShellu, jak i w Git Bash (D-096). W Git Bash poprzedź komendę `MSYS_NO_PATHCONV=1`, gdy jej argument zawiera
@@ -113,6 +113,24 @@ python scripts/remote_gpu.py stop F3.13-amp
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
   i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Przy każdym czasie z GPU podaj model procesora hosta, a na podzie także `nproc` z `check`.
   Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
+- **Wiadomość `[POD]` od właściciela (D-261, D-277).** Właściciel podaje nowy pod jedną linią, samą albo razem z promptem zadania:
+  `[POD]: <ID>, ssh root@<IP> -p <PORT> -i <klucz>`. Zanim zaczniesz cokolwiek innego, zapisz podane wartości:
+  1. W `$HOME/.ssh/config`, w bloku `Host lunarlearn-gpu`, zmień tylko `HostName` na `<IP>` i `Port` na `<PORT>`. Resztę bloku i pliku zostaw.
+     `IdentityFile` pozostaje `~/.ssh/runpod_lunarlearn`: ścieżkę po `-i` pomiń, bo to domyślny tekst z konsoli RunPod. Gdy pliku albo bloku brakuje, utwórz go
+     według `docs/REMOTE_GPU.md` §2.
+  2. Uruchom kolejno:
+     `python scripts/remote_gpu.py pod --id <ID>`, `python scripts/remote_gpu.py pod --address <IP> <PORT>` i `python scripts/remote_gpu.py pod`.
+     Sprawdź, że ostatnia komenda wypisuje podane ID i adres.
+  3. Sprawdź połączenie: `python scripts/remote_gpu.py check --wait 60` (zwykle poniżej minuty). Robisz to zawsze, także gdy wiadomość zawiera samą linię `[POD]`.
+  4. Podaj właścicielowi zapisane ID i adres oraz wynik testu, w osobnym wierszu:
+     - kod 0: `Połączenie: JEST`, z nazwą GPU, procesorem hosta i `nproc`;
+     - kod 3: `Połączenie: JEST, ale brakuje środowiska na podzie`;
+     - kod 255: `Połączenie: BRAK`, z komunikatem błędu SSH. Dalej postępuj według punktu „Brak połączenia”;
+     - inny kod: podaj go razem z komunikatem i nie pisz, że pod jest gotowy.
+  5. Wykonaj resztę wiadomości. Gdy zawiera samą linię `[POD]`, zakończ: bez `setup`, testów, zmian w repo i commita.
+
+  Gdy w linii brakuje ID, IP albo portu, albo adres to proxy `ssh.runpod.io`, niczego nie zapisuj i poproś o poprawną linię. Gdy nie możesz zapisać `~/.ssh/config`
+  (np. w sandboksie), wykonaj pkt 2 i zgłoś to: skrypt korzysta z adresu z `pod --address`, nie z `HostName` i `Port` w configu.
 - **Przed przebiegami.** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
   nie szukaj innego poda, tylko zgłoś to właścicielowi.
   1. Odczytaj przez MCP (`get-pod`) stan poda i jego adres: publiczne IP i port publiczny zmapowany na `22/tcp`.
@@ -128,7 +146,7 @@ python scripts/remote_gpu.py stop F3.13-amp
   tego, np. przez REST API z `curl` albo `runpodctl`. Jeśli pod działa i SSH przechodzi, pracuj dalej. W przeciwnym razie
   zrób resztę lokalnie i zgłoś problem.
 - **Brak połączenia.** Kod 255 z `check` oznacza brak połączenia. Najpierw odczytaj adres przez MCP i w razie potrzeby
-  zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie.
+  zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` (wyjątek: wiadomość `[POD]`) i niczego nie instaluj ręcznie.
   Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
   Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`. Wolno też, gdy na podzie brakuje pakietu z `pyproject.toml` (D-226).
 - **Środowisko poda.** Nie instaluj pakietów poza `setup` i nie przenoś na pod kluczy ani haseł. Zmiana środowiska poda
@@ -145,20 +163,26 @@ python scripts/remote_gpu.py stop F3.13-amp
 
 Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarlearn`. Opcje i format plików: `--help`.
 
-- `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy, przed commitem pośrednim i przed pełną kontrolą. Sprawdza też ruffa.
+- `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy, przed commitem pośrednim i przed kontrolą końcową. Sprawdza też ruffa.
   Opcja `--slow` dodaje wolne testy CPU z tych ścieżek. Pierwsze wiersze wyniku podają ścieżkę Pythona ze środowiska `lunarlearn` i katalog logów, więc nie szukaj ich osobno.
-- `python scripts/check.py full` (CPU, wolne CPU, GPU, ruff; ok. 5–6 min, w tle) **raz, na końcu zadania**, na ostatecznym kodzie, przed ostatnim commitem z kodem (D-195).
-  Wyjątek: zmiana w `core/`, `amp/` lub `Trainer` wymaga pełnej kontroli przed każdym commitem z kodem biblioteki. Gdy pełna kontrola wykryje błąd z wcześniejszego commita, napraw go
-  w nowym commicie i powtórz ją. Kod 3 oznacza, że testy GPU się nie wykonały: to nie jest sukces.
-  Nie powtarzaj jej, gdy potem zmieniły się tylko pliki `test_*.py`: wystarczy `check.py quick <te pliki> --gpu`, z `--slow`, jeśli mają wolne testy (D-197). Zmiana w `conftest.py`,
-  pomocnikach testów, `lunarlearn/`, `scripts/` lub `pyproject.toml` wymaga powtórzenia całości. W STATUS.md podaj wynik obu przebiegów.
-  Gdy całe zadanie zmienia tylko `scripts/`, `tests/scripts/` i dokumenty, zamiast pełnej kontroli wystarczy `check.py quick tests/scripts --slow` (D-202): innych testów te pliki nie dotyczą.
+- W zadaniach N, T, T+N, F i S uruchom **raz na ostatecznym kodzie**, przed ostatnim commitem z kodem lub testami,
+  `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (D-263). Zachowaj tę samą bazę po commitach pośrednich. Brak różnicy wobec bazy to kod 2.
+  Skrypt zbiera wszystkie testy, uruchamia wybrane szybkie i wolne CPU, GPU bez `slow` oraz Ruff. Sam przechodzi na komplet. Nie zawężaj wyboru ręcznie.
+  Gdy wybór zawiedzie lub budzi wątpliwości, uruchom `python scripts/check.py full` i zgłoś problem. Kod 3 oznacza niewykonane testy GPU i nie jest sukcesem.
+- `python scripts/check.py full` obowiązuje w przeglądach C, punktach kontrolnych R, przed merge do `main` i przed każdym commitem z kodem
+  w `core/`, `amp/` lub `Trainer`. Pełna kontrola na ostatecznym kodzie zastępuje `affected`. W F8.7 obowiązuje podział z D-259.
+- Gdy kontrola końcowa wykryje błąd z wcześniejszego commita, napraw go w nowym commicie i powtórz kontrolę. Jeśli po kontroli zmieniły się tylko
+  pliki `test_*.py`, wystarczy `check.py quick <te pliki> --gpu`, z `--slow`, jeśli mają wolne testy (D-197). Zmiana w `conftest.py`,
+  pomocnikach testów, `lunarlearn/`, `scripts/` lub `pyproject.toml` wymaga ponowienia właściwej kontroli. W STATUS.md podaj wynik obu przebiegów.
+  Gdy całe zadanie zmienia tylko `scripts/`, `tests/scripts/` i dokumenty, wystarczy `python scripts/check.py quick tests/scripts --slow` (D-202).
 - `python scripts/mutate.py uszkodzenia.toml` do kontroli czułości (§5 pkt 10). Wykryciem jest tylko wynik `detected`.
   Przy każdym uszkodzeniu wpisz w `tests` plik testów, który powinien je wykryć, a na górze listy cały katalog. Katalog uruchomi się wtedy tylko dla uszkodzeń, których ten plik nie wykrył (D-197).
-  Uruchom w tle i w tym czasie pracuj dalej, np. nad wpisem do STATUS.md albo sondami poza repo. To samo dotyczy pełnej kontroli.
-  `mutate.py` i `check.py full` nie działają jednocześnie: drugi kończy się kodem 2. Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom pełną kontrolę.
+  Uruchom w tle i w tym czasie pracuj dalej, np. nad wpisem do STATUS.md albo sondami poza repo. To samo dotyczy kontroli końcowej.
+  `mutate.py` blokuje `check.py affected` i `check.py full` oraz odwrotnie (kod 2). Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom kontrolę końcową.
 - `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
 - `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
+- **Pomiar na GTX 1060 (K-1012, D-300).** Po ok. 6 s ciągłej pracy sterownik obniża zegary karty (1556 → 759 MHz) i krok trwa ok. 3× dłużej. Mierz w osobnych procesach krótszych niż ok. 5 s pracy GPU, każdy model i tryb AMP osobno.
+  Czasu z dłuższego przebiegu (trening, test `slow`) nie porównuj z innym. Na RTX 4090 tego nie ma.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
 - Niezależne odczyty i wyszukiwania wysyłaj równolegle. Claude Code: na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
 - **Codex: czekanie na procesy (D-238).** Nie dostajesz powiadomienia o końcu procesu, a każde sprawdzenie wysyła cały kontekst od nowa. Najpierw zrób całą pracę, która nie zależy od wyniku.
@@ -167,7 +191,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 - Testy GPU uruchamiaj przez `check.py` i `mutate.py`: ustawiają `CUPY_CACHE_DIR` na zapisywalny katalog `<temp>/lunarlearn-tools/cupy_cache`. W sandboksie Codexa domyślny `~/.cupy` jest tylko do odczytu
   i CuPy zawiesza się przy zapisie pierwszego nowego kernela. Przy bezpośrednim `pytest`, sondzie albo `compare.py --device gpu` ustaw tę zmienną sam.
 - Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
-- Gdy skrypt zawiedzie albo wynik budzi wątpliwości, użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
+- Gdy zawiedzie `affected`, uruchom `full`. Przy awarii pozostałych skryptów lub wątpliwym wyniku użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
 
 ## 5. Zasady testowania (najważniejsza sekcja)
 
@@ -183,7 +207,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
    - wartości wyliczone ręcznie / wzory z publikacji, gdy nie ma odpowiednika;
    - testy właściwości: kształty, determinizm przy stałym seedzie, niezmienniki.
    Nigdy nie wpisuj do testu „oczekiwanej” wartości skopiowanej z wyjścia testowanego kodu.
-4. `torch` i `sklearn` są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `lunarlearn/`.
+4. `torch`, `sklearn` i `tensorboard` (od F9.12, D-300) są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `lunarlearn/`.
 5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
@@ -300,9 +324,10 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 ## 7. Koniec zadania — obowiązkowy raport
 
 Zanim skończysz:
-1. Uruchom `python scripts/check.py full` (§4.2, tam też wyjątek dla samych skryptów) albo osobno szybkie testy (`pytest -n 4 --dist loadfile`, §4), testy GPU i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
-   Zadanie N albo T+N, które zmienia rdzeń (`core/`, `amp/`) albo `Trainer`, oraz każdy przegląd C uruchamia też wszystkie wolne testy CPU:
-   `pytest -m "slow and not gpu and not network"` (ok. 2 min, D-141). Domyślny zestaw ich nie obejmuje, a K-656 wykryły tylko one.
+1. W N, T, T+N, F i S uruchom raz na ostatecznym kodzie `python scripts/check.py affected --base <ostatni commit przed zadaniem>` bez ręcznego zawężania (§4.2, D-197 i D-202).
+   Skrypt sam wybiera komplet w razie potrzeby. W C, R, przed merge do `main`, przed każdym commitem z kodem w `core/`, `amp/` lub `Trainer` oraz przy awarii `affected`
+   uruchom `python scripts/check.py full` (obejmuje wszystkie wolne CPU, D-141). W F8.7 stosuj D-259.
+   Podaj liczby passed/failed/xfailed. W wierszu „Testy” w STATUS.md zachowaj osobno wynik i commit ostatniego `check.py full`.
 2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie; w wierszu „Testy” zastąp stary wynik nowym, a stary przenieś do „Wcześniejsze wyniki testów” na końcu §1), poziomy modułów, zamknięte/nowe `K-xxx`,
    dziennik decyzji, pytania do właściciela (§4.2, `Q-xxx`) oraz **sugestie zmian planu (§8, `Z-xxx`)**,
    np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X powtarza się w 20 plikach — warto zrobić

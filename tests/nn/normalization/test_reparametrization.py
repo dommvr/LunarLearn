@@ -395,11 +395,43 @@ def test_frozen_weight_keeps_scale(lunar, first):
     g = layer.W.normalization.g
     before = [p.data.copy() for p in (layer.W, g, layer.b)]
     layer(Tensor(np.random.randn(2, 4))).sum().backward()
-    assert np.abs(g.grad).max() > 0
+    assert layer.W.grad is g.grad is None
     SGD(learning_rate=0.5).step(layer.parameters(with_layer=True))
     np.testing.assert_array_equal(layer.W.data, before[0])
     np.testing.assert_array_equal(g.data, before[1])
     assert not np.array_equal(layer.b.data, before[2])
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_frozen_direction_trainable_scale(lunar, mode, monkeypatch):
+    _set_mode(mode, monkeypatch)
+    p = Parameter([[3., 4.], [4., -3.]])
+    g = WeightNorm(p).g
+    p.frozen = True
+    v = to_torch(p.data).requires_grad_(False)
+    scale = to_torch(g.data, requires_grad=True)
+    expected = scale * F.normalize(v, dim=1)
+    with amp.autocast(enabled=mode == "amp"):
+        weight = p.to_compute()
+    if mode == "amp":
+        assert weight.dtype == np.float16
+        expected = expected.half()
+    weight.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(weight, expected)
+    assert_close_torch(g.grad, scale.grad)
+    assert p.grad is None
+
+
+def test_frozen_spectral_norm_updates_u(lunar):
+    p = Parameter([[3., 0.], [0., 1.]])
+    norm = SpectralNorm(p)
+    norm.u.data[:] = 1 / np.sqrt(2)
+    p.frozen = True
+    weight = p.to_compute()
+    # One iteration normalizes W W.T u, even when W is constant.
+    assert_close_torch(norm.u, np.array([[9.], [1.]]) / np.sqrt(82))
+    assert not weight.requires_grad
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

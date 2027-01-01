@@ -333,6 +333,18 @@ def test_activity_penalty_in_history(trial_models, stale):
         assert model.pop_activity_penalties() == []
 
 
+def test_checkpointed_penalty_in_history(trial_models):
+    from lunarlearn.nn.layers import CheckpointBlock
+
+    model, initial = _activity_model()
+    model = Sequential(CheckpointBlock(model))
+    finder = LRFinder(model, SGD(), _fixed, _batches([0] * 4), beta=0, check_grad=False, **_RATES)
+    finder.find()
+    np.testing.assert_allclose(finder.history["loss"], _torch_penalty_losses(initial, 4), rtol=1e-10)
+    trial, = trial_models
+    assert trial.pop_activity_penalties() == model.pop_activity_penalties() == []
+
+
 def _steep(pred, slope):
     return 1 + slope * (pred - pred.detach()).sum()
 

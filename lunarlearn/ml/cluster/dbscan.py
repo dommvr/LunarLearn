@@ -3,8 +3,9 @@ import math
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
+import lunarlearn.ml.base as base
 from lunarlearn.core import Tensor
-from lunarlearn.ml.base import ClusterMixin, Estimator, _check_X, _column_mean, _squared_distances
+from lunarlearn.ml.base import ClusterMixin, Estimator, _check_X, _column_mean
 
 # Largest number of distances in memory at the same time (one row if it is longer). On the CPU a
 # small block stays in the cache. On the GPU every operation has a fixed cost, so a large block is
@@ -171,15 +172,43 @@ def _center_and_scale(X, eps):
     """
     xp = backend.xp
     mean = _column_mean(X)
-    _, exponent = math.frexp(float(xp.abs(X - mean).max()))  # one read from the GPU
-    # Factors 2^e and 2^-e in two calls of ldexp, because 2^e alone could overflow.
-    shift = xp.ldexp(xp.rint(xp.ldexp(mean, -exponent)), exponent)
-    points = xp.ldexp(X - shift, -exponent)
+    # Opposite signs can make the distance to the mean larger than the dtype limit.
+    half_span = float(xp.abs(X * 0.5 - mean * 0.5).max())
+    exponent = math.frexp(half_span)[1] + 1 if half_span else 0
+    if exponent >= 0:
+        # Round in units of g: the rounded center itself can be 2^128 in float32.
+        points = xp.ldexp(X, -exponent) - xp.rint(xp.ldexp(mean, -exponent))
+    else:
+        # Scaling up a large constant column would overflow. Once the spacing
+        # reaches g the mean is already on the grid, so leave it unchanged.
+        on_grid = xp.abs(mean) >= math.ldexp(1.0, exponent + xp.finfo(X.dtype).nmant)
+        scaled = xp.ldexp(xp.where(on_grid, 0, mean), -exponent)
+        shift = xp.where(on_grid, mean, xp.ldexp(xp.rint(scaled), exponent))
+        points = xp.ldexp(X - shift, -exponent)
     # All coordinates are now in [-1.5, 1.5], so a radius of 2^49 or more joins everything. The
     # limit keeps its square finite in float32.
     mantissa, eps_exponent = math.frexp(eps)
     radius = math.ldexp(mantissa, min(eps_exponent - exponent, 50))
     return points, radius**2
+
+
+class _ReferenceRows:
+    """Keep the rows of C (m, d) and their squared norms (m,) together across query blocks."""
+
+    def __init__(self, C):
+        self.rows = C
+        self.squared_norms = (C**2).sum(axis=1)
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        return self.rows[index]
+
+
+def _squared_distances(X, references):
+    """Compare a query block with the same reference rows using their cached norms."""
+    return base._squared_distances(X, references.rows, references.squared_norms)
 
 
 def _neighbor_blocks(X, C, radius_sq):
@@ -189,9 +218,10 @@ def _neighbor_blocks(X, C, radius_sq):
     mask (b, m) tells which rows of C (m, d) are neighbors of the rows start, ..., start + b - 1.
     """
     block_size = _GPU_BLOCK_SIZE if backend.get_device() == "gpu" else _CPU_BLOCK_SIZE
-    size = max(1, block_size // len(C))
+    references = _ReferenceRows(C)
+    size = max(1, block_size // len(references))
     for start in range(0, len(X), size):
-        yield start, _squared_distances(X[start : start + size], C) <= radius_sq
+        yield start, _squared_distances(X[start : start + size], references) <= radius_sq
 
 
 def _neighbor_labels(X, C, labels, radius_sq):

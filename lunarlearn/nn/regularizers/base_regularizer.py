@@ -15,6 +15,17 @@ _BIAS_NAMES = {
 }
 
 
+def _trainable_params(model, with_layer):
+    """Select the coordinates of the loss gradient, including trainable biases."""
+    params = []
+    for entry in model.parameters(with_layer=with_layer):
+        layer = entry.get("layer") if isinstance(entry, dict) else None
+        p = entry["param"] if isinstance(entry, dict) else entry
+        if p.requires_grad and not getattr(p, "frozen", False) and not getattr(layer, "frozen", False):
+            params.append(p)
+    return params
+
+
 def _unit_axes(param):
     """Return axes identifying output units and axes within each unit."""
     ndim = len(param.shape)
@@ -58,6 +69,15 @@ class BaseRegularizer(Stateful):
         loss(param):
             Compute regularization loss for a single parameter tensor.
     """
+    # Class attributes keep the dispatch policy out of saved hyperparameters.
+    needs_batch = False
+    needs_input_grad = False
+
+    @property
+    def _batch_penalty_name(self):
+        """Return the name used in errors about missing batch data."""
+        return type(self).__name__
+
     def __init_subclass__(cls, **kwargs):
         """Suspend autocast once per loss override, including direct calls."""
         super().__init_subclass__(**kwargs)
@@ -323,23 +343,51 @@ class ActivityRegularizer(BaseRegularizer):
         raise NotImplementedError
 
 
-def _check_penalty_roles(model):
-    """Raise TypeError if an output penalty is set as a weight penalty (D-136).
+def _penalty_terms(penalty):
+    """Return the terms of a sum, also of nested sums, or the penalty itself."""
+    from lunarlearn.nn.regularizers.composite import CompositeRegularizer
 
-    Weight penalties of a layer (``layer.regularizer``) or of a parameter
-    (``param.regularizer``) are evaluated only through a global regularizer,
-    so an ActivityRegularizer placed there would otherwise be ignored without
-    an error. Trainer.train calls this check once lazy layers have created
-    their parameters, before on_train_start, with or without a global penalty.
+    if isinstance(penalty, CompositeRegularizer):
+        return [term for part in penalty.regularizers for term in _penalty_terms(part)]
+    return [] if penalty is None else [penalty]
+
+
+def _check_penalty_roles(model, global_penalty=None):
+    """Reject penalties set in a place where they cannot work (D-136, D-288).
+
+    ``layer.regularizer`` and ``param.regularizer`` are evaluated only for
+    weights and only through a global penalty. An output, batch or latent
+    penalty placed there would otherwise be ignored without an error, or fail
+    in the middle of a step. The check therefore visits every module, also
+    without weights, every parameter and every term of a sum. Trainer.train
+    calls it once lazy layers have created their parameters, before
+    on_train_start, with or without a global penalty.
 
     Args:
-        model (Module): Model whose parameters and their layers are checked.
+        model (Module): Model whose modules and parameters are checked.
+        global_penalty (callable, optional): Penalty of the whole model. An
+            output penalty in it is an error even if local penalties
+            override it for every weight. Default is None.
 
     Raises:
-        TypeError: With the hint of ActivityRegularizer, naming the parameter.
+        TypeError: For a misplaced penalty, naming its class and place.
     """
-    for name, desc in model.named_parameters(with_layer=True):
-        for owner, attribute in ((desc["param"], "parameter"), (desc.get("layer"), "layer")):
-            penalty = getattr(owner, "regularizer", None)
-            if isinstance(penalty, ActivityRegularizer):
-                raise TypeError(f"{penalty._misuse_message()} Found as the {attribute} regularizer of '{name}'.")
+    for term in _penalty_terms(global_penalty):
+        if isinstance(term, ActivityRegularizer):
+            raise TypeError(f"{term._misuse_message()} Found in the global penalty.")
+
+    parameters = model._named_parameter_members(include_non_trainable=True)
+    owners = [(f"parameter '{name}'", param) for name, param, _ in parameters]
+    for name, module in model.named_modules():
+        kind = type(module).__name__
+        owners.append((f"{kind} '{name}'" if name else f"the model ({kind})", module))
+
+    for place, owner in owners:
+        for term in _penalty_terms(getattr(owner, "regularizer", None)):
+            if getattr(term, "needs_batch", False):
+                message = f"{type(term).__name__} needs a batch. Use Trainer.regularization()."
+            elif hasattr(term, "_misuse_message"):
+                message = term._misuse_message()
+            else:
+                continue
+            raise TypeError(f"{message} Found as the regularizer of {place}.")

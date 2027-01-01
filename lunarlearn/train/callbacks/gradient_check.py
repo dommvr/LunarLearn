@@ -8,6 +8,9 @@ def gradient_check(model, X, y, loss_fn, epsilon=1e-5, tolerance=1e-7, num_check
 
     Use float64 and a deterministic, differentiable loss. The check restores
     weights, parameter gradients and each module's training flag on exit.
+    Skip frozen parameters and those with requires_grad=False. A layer's
+    frozen flag alone does not exclude its weights. Missing gradients of
+    trainable weights count as zero.
     If X requires gradients, its gradient is not restored.
 
     A finite gradient passes if its relative error is within tolerance or
@@ -51,7 +54,7 @@ def gradient_check(model, X, y, loss_fn, epsilon=1e-5, tolerance=1e-7, num_check
 
         with backend.no_grad():
             for param, _ in gradients:
-                if not param.requires_grad:
+                if not param.requires_grad or param.frozen:
                     continue
                 for _ in range(num_checks):
                     idx = tuple(np.random.randint(s) for s in param.shape)

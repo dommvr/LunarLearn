@@ -19,6 +19,7 @@ from lunarlearn.nn.optim.optimizers import SGD, Adam, AdamW, SGDMomentum
 from lunarlearn.train.callbacks import Callback
 from lunarlearn.train.freezemanager import FreezeManager
 from lunarlearn.train.trainer import Trainer
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -85,6 +86,100 @@ def test_first_update_excludes_frozen_gradients():
 
 def test_manager_is_callback():
     assert issubclass(FreezeManager, Callback)
+
+
+@pytest.mark.parametrize("clear", ["module", "optimizer"])
+@pytest.mark.parametrize("policy", ["method", "manager"])
+def test_thaw_after_existing_frozen_gradient(ops_backend, clear, policy):
+    layer = Dense(1, bias=False)
+    layer.initialize((2,))
+    p = layer.W
+    ref = to_torch(p.data).requires_grad_(False)
+    optimizer = SGD(learning_rate=0.25)
+    if policy == "method":
+        layer.freeze()
+    else:
+        manager = FreezeManager(layer)
+        manager.add("W", freeze_until=1)
+        manager.step(0)
+    assert p.frozen and p.requires_grad
+    # Explicit master access can still produce gradients during the frozen period.
+    (p.master * 7).sum().backward()
+    optimizer.step(layer.parameters())
+    assert_close_torch(p.data, ref)
+    assert_close_torch(p.grad, torch.full_like(ref, 7))
+    if clear == "module":
+        layer.zero_grad()
+    else:
+        optimizer.zero_grad(layer.parameters(with_layer=True))
+    assert p.grad is None
+    if policy == "method":
+        layer.unfreeze()
+    else:
+        manager.step(1)
+    assert not p.frozen and p.requires_grad
+    ref.requires_grad_(True)
+    x = Tensor([[2., -3.]])
+    layer(x).sum().backward()
+    (to_torch(x) @ ref.T).sum().backward()
+    optimizer.step(layer.parameters())
+    torch.optim.SGD([ref], lr=0.25).step()
+    assert_close_torch(p.data, ref)
+
+
+@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("mode", ["plain", "amp"])
+def test_random_freeze_sequence(ops_backend, monkeypatch, mode, seed):
+    # torch counts Adam steps per parameter, so a thawed weight continues from its own moments.
+    from lunarlearn.core.tensor import checkpoint
+
+    if mode == "amp":
+        # Compute in float32 to compare casts and loss scaling without float16 rounding.
+        backend.set_mixed_precision(True)
+        monkeypatch.setattr(amp._AmpState, "available", True)
+    rng = np.random.default_rng(seed)
+    first, second = Dense(4, activation="tanh"), Dense(2)
+    model = Sequential(first, second)
+    model(Tensor(np.zeros((1, 3))))
+    layers = {"first": first, "second": second}
+    params = [(layer, name, getattr(layers[layer], name)) for layer in layers for name in ("W", "b")]
+    refs = [to_torch(p.data, requires_grad=True) for _, _, p in params]
+    optimizer, torch_optimizer = Adam(learning_rate=0.05), torch.optim.Adam(refs, lr=0.05)
+    for epoch in range(8):
+        frozen, target = bool(rng.integers(2)), list(layers)[rng.integers(2)]
+        kind = ("module", "manager", "parameter")[rng.integers(3)]
+        if kind == "module":
+            layers[target].freeze() if frozen else layers[target].unfreeze()
+        elif kind == "manager":
+            manager = FreezeManager(layers[target])
+            manager.add("", **{"freeze_from" if frozen else "unfreeze_at": epoch})
+            manager.step(epoch)
+        else:
+            layers[target].b.frozen = frozen
+        for (layer, name, _), ref in zip(params, refs, strict=True):
+            if layer == target and (kind != "parameter" or name == "b"):
+                ref.requires_grad_(not frozen)
+
+        x = rng.standard_normal((5, 3))
+        model.zero_grad()
+        torch_optimizer.zero_grad()
+        with amp.autocast(enabled=mode == "amp", dtype=np.float32 if mode == "amp" else None):
+            hidden = checkpoint(first, Tensor(x)) if rng.integers(2) else first(Tensor(x))
+            loss = (second(hidden) ** 2).mean()
+        w, b, v, c = refs
+        expected = ((torch.tanh(to_torch(x) @ w.T + b) @ v.T + c) ** 2).mean()
+        amp.scale_loss(loss).backward()
+        if expected.requires_grad:
+            expected.backward()
+        for (*_, p), ref in zip(params, refs, strict=True):
+            assert p.requires_grad and p.frozen is not ref.requires_grad
+            assert (p.grad is None) == (ref.grad is None)
+        amp.step_if_ready(optimizer, model)
+        amp.update_scale()
+        torch_optimizer.step()
+        tolerance = dict(rtol=1e-4, atol=1e-5) if mode == "amp" else {}
+        for (*_, p), ref in zip(params, refs, strict=True):
+            assert_close_torch(p.data, ref.detach(), **tolerance)
 
 
 def test_two_policies_by_name():

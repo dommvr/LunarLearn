@@ -4,8 +4,8 @@ The benchmark answers two questions: how long one training step of the three
 milestone models takes (M1 MLP, M2 CNN, M3 character GPT, with and without
 mixed precision, and on request M3L, a GPT large enough to gain from it), and
 how long the forward and backward passes of a few operations take for several
-sizes (matmul, conv2d through im2col, softmax, LayerNorm, GELU, embedding and
-an Adam step).
+sizes (matmul, conv2d through im2col, softmax, LayerNorm, rotary, GELU, Swish,
+SwiGLU, embedding and an Adam step).
 
 Every measurement warms up first, synchronizes the GPU before reading the clock
 and reports the median and mean of the repetitions. On the GPU an operation also
@@ -68,7 +68,9 @@ from lunarlearn.amp import amp  # noqa: E402
 from lunarlearn.core import Parameter, Tensor, ops, synchronize  # noqa: E402
 from lunarlearn.core.backend import backend  # noqa: E402
 from lunarlearn.nn import Module, Sequential  # noqa: E402
-from lunarlearn.nn.activations.activations import gelu  # noqa: E402
+from lunarlearn.nn.activations.activations import gelu, swish  # noqa: E402
+from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs  # noqa: E402
+from lunarlearn.nn.transformer.feedforward import _swiglu  # noqa: E402
 from lunarlearn.nn.layers import (  # noqa: E402
     BaseLayer,
     BatchNorm2D,
@@ -443,9 +445,24 @@ def _layernorm_case(shape):
     return (x, layer.W, layer.b), lambda: layer(x)
 
 
-def _gelu_case(shape):
+def _gelu_case(shape, approximate=True):
     x = _randn(shape)
-    return (x,), lambda: gelu(x)
+    return (x,), lambda: gelu(x, approximate=approximate)
+
+
+def _rotary_case(shape):
+    x = _randn(shape)
+    return (x,), lambda: _rotate_pairs(x, 0)
+
+
+def _swish_case(shape):
+    x = _randn(shape)
+    return (x,), lambda: swish(x)
+
+
+def _swiglu_case(shape):
+    a, b = _randn(shape), _randn(shape, scale=0.5)
+    return (a, b), lambda: _swiglu(a, b)
 
 
 def _embedding_case(batch, context, vocab, dim, tokens):
@@ -481,8 +498,21 @@ OPS = {
                  ("8192x512", lambda: _layernorm_case((8192, 512)))],
         "quick": [("8x16", lambda: _layernorm_case((8, 16)))],
     },
+    "rotary": {
+        "full": [("m3 64x4x128x32", lambda: _rotary_case((64, 4, 128, 32)))],
+        "quick": [("1x2x4x8", lambda: _rotary_case((1, 2, 4, 8)))],
+    },
+    "swish": {
+        "full": [("ffn 64x128x512", lambda: _swish_case((64, 128, 512)))],
+        "quick": [("8x16", lambda: _swish_case((8, 16)))],
+    },
+    "swiglu": {
+        "full": [("llama 64x128x512", lambda: _swiglu_case((64, 128, 512)))],
+        "quick": [("8x16", lambda: _swiglu_case((8, 16)))],
+    },
     "gelu": {
         "full": [("m3_ffn 64x128x512", lambda: _gelu_case((64, 128, 512))),
+                 ("exact 64x128x512", lambda: _gelu_case((64, 128, 512), False)),
                  ("1024x1024", lambda: _gelu_case((1024, 1024)))],
         "quick": [("8x16", lambda: _gelu_case((8, 16)))],
     },
@@ -595,6 +625,9 @@ def run_ops(device, amp_modes, repeats, warmup, quick, only=None):
     results = []
     size_key = "quick" if quick else "full"
     for name, spec in OPS.items():
+        # Keep the default quick smoke suite small. Extra fusions are selectable with --ops.
+        if quick and not only and name in ("rotary", "swish", "swiglu"):
+            continue
         if only and name not in only:
             continue
         for use_amp in amp_modes:
@@ -635,6 +668,8 @@ _PROFILE_TARGETS = [
     ("lunarlearn.nn.layers.conv_nd.ConvND", "forward", "conv (pad, reshape, transpose)", True),
     ("lunarlearn.nn.transformer.multihead_attention.MultiHeadAttention", "forward",
      "attention (rotary, mask, reshape)", True),
+    ("lunarlearn.nn.transformer.attention.scaled_dot_product_attention.ScaledDotProductAttention",
+     "_attend", "attention scores", True),
     ("lunarlearn.nn.layers.embedding.Embedding", "forward", "embedding (lookup, add.at backward)", True),
     ("lunarlearn.amp.amp", "_walk_and_cast", "astype, to_compute", True),
     ("lunarlearn.core.tensor.tensor.Tensor", "astype", "astype, to_compute", True),
@@ -736,10 +771,10 @@ class StepProfiler:
         original_record = ops_module._record_backward
         profiler = self
 
-        def record_backward(out, backward, *parents):
+        def record_backward(out, backward, *parents, rules=None):
             if profiler.active and profiler.stack and profiler.stack[-1][0] in inherit:
                 backward = profiler.wrap(backward, profiler.stack[-1][0])
-            return original_record(out, backward, *parents)
+            return original_record(out, backward, *parents, rules=rules)
 
         ops_module._record_backward = record_backward
         self._restore.append((ops_module, "_record_backward", original_record))
@@ -959,10 +994,12 @@ def parse_args(argv=None):
     parser.add_argument("--device", choices=("cpu", "gpu"), action="append",
                         help="Device to measure; repeat for both. Defaults to CPU, and GPU when available.")
     parser.add_argument("--suite", choices=("all", "models", "ops"), default="all")
+    parser.add_argument("--kernels", choices=("on", "off"), default="on",
+                        help="Allow custom GPU kernels (default on) or use standard CuPy.")
     parser.add_argument("--models", nargs="+", choices=sorted(MODELS), default=list(DEFAULT_MODELS),
                         help="Models to measure. m3l is a larger GPT that runs only on request.")
     parser.add_argument("--ops", nargs="+", choices=[*OPS, "adam"], default=None,
-                        help="Operations to measure. Defaults to all.")
+                        help="Default: all. In quick mode request rotary, swish and swiglu explicitly.")
     parser.add_argument("--amp", choices=("off", "on", "both"), default="both",
                         help="Mixed precision variants on the GPU. The CPU always runs without AMP.")
     parser.add_argument("--steps", type=int, help="Measured training steps per model (default 30, quick 3).")
@@ -1015,10 +1052,15 @@ def _amp_modes(device, choice):
 def main(argv=None):
     """Run the selected measurements and write one JSON document."""
     args = parse_args(argv)
+    with backend.custom_kernels(args.kernels == "on"):
+        return _measure(args)
+
+
+def _measure(args):
     started = time.perf_counter()
     document = describe_run(args.device)
     document["settings"] = {key: getattr(args, key) for key in (
-        "suite", "models", "ops", "amp", "steps", "warmup", "repeats", "quick", "profile", "casts", "tokens")}
+        "suite", "models", "ops", "amp", "kernels", "steps", "warmup", "repeats", "quick", "profile", "casts", "tokens")}
 
     if args.profile:
         document["models"] = [

@@ -1,10 +1,14 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor, ops
+"""Blockwise weight storage and straight-through estimators (STE) for training."""
+
 import math
+
 import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor, ops
 
-# Define full NF4 codebook (16 levels for true 4-bit)
+
+# Unlike the asymmetric NF4 table in QLoRA, this symmetric table has no zero.
 NF4_CODEBOOK = np.array([
     -1.0, -0.707569, -0.542209, -0.416819,
     -0.310905, -0.215946, -0.127341, -0.042095,
@@ -16,178 +20,173 @@ NF4_QUANTILES = NF4_DEQUANTILES = NF4_CODEBOOK
 
 
 def pack_4bit(indices):
-    """Pack flat int8 indices (0-15) into uint8 array (two per byte)."""
-    xp = backend.xp
-    indices = indices.astype(xp.uint8)  # Safe for 0-15
-    if len(indices) % 2 != 0:
-        indices = xp.append(indices, 0)  # Pad with 0 if odd
-    packed = (indices[::2] << 4) | indices[1::2]
+    """Pack a flat array of N codes in [0, 15] into ceil(N/2) uint8 bytes.
+
+    The first code occupies the high nibble. A missing low nibble is zero.
+    """
+    xp = backend.get_array_module(indices)
+    indices = indices.astype(xp.uint8, copy=False)
+    packed = indices[::2] << 4
+    packed[:indices.size // 2] |= indices[1::2]
     return packed
 
+
 def unpack_4bit(packed, original_numel: int):
-    """Unpack uint8 to flat int8 indices, truncate to original_numel."""
-    xp = backend.xp
-    unpacked = xp.zeros(len(packed) * 2, dtype=xp.int8)
-    unpacked[::2] = (packed >> 4).astype(xp.int8)
-    unpacked[1::2] = (packed & 0x0F).astype(xp.int8)
+    """Decode flat uint8 bytes, high nibble first, to original_numel int8 codes in [0, 15]."""
+    xp = backend.get_array_module(packed)
+    unpacked = xp.empty(len(packed) * 2, dtype=xp.int8)
+    unpacked[::2] = packed >> 4
+    unpacked[1::2] = packed & 0x0F
     return unpacked[:original_numel]
 
+
 def quantize_fp8(scale: Tensor) -> Tensor:
+    """Encode a floating tensor of any shape as same-shaped E4M3FN uint8 bytes.
+
+    Round to nearest, ties to even. Unlike a torch.float8_e4m3fn cast, finite
+    overflow saturates at ±448. Both infinities and NaNs encode as 0x7f.
     """
-    Quantize float tensor to FP8 E4M3FN (uint8 bit pattern).
-    Handles NaN/inf to NaN, overflow to max (±448), rounding to nearest.
-    """
-    xp = backend.xp
-    def to_fp8_e4m3fn(f: float) -> int:
-        if xp.isnan(f):
-            return 0x7F  # NaN
-        if xp.isinf(f):
-            return 0x7F  # NaN
-        sign = 0x80 if f < 0 else 0
-        f = abs(f)
-        if f > 448:
-            return sign | 0x7E  # Saturate to max normal
-        if f < 2**-9:
-            return sign  # Underflow to zero
-        # Exponent and mantissa with rounding
-        exp = math.floor(math.log2(f))
-        frac = f / (2 ** exp) - 1
-        # Round to nearest (ties away for simplicity; can add even)
-        mant_int = int(round(frac * 8))
-        if mant_int == 8:
-            mant_int = 0
-            exp += 1
-        exp_biased = exp + 7
-        if exp_biased <= 0:  # Subnormal
-            shift = 1 - exp_biased
-            mant_int = (8 + mant_int) >> shift  # Implicit 1, shift and round approx
-            exp_biased = 0
-        return sign | (exp_biased << 3) | mant_int
-    v_to_fp8 = xp.vectorize(to_fp8_e4m3fn)
-    q_data = v_to_fp8(scale.data).astype(xp.uint8)
-    return Tensor(q_data)
+    xp = backend.get_array_module(scale.data)
+    x = scale.data
+    finite = xp.isfinite(x)
+    magnitude = xp.where(finite, xp.minimum(xp.abs(x), 448.), 0.)
+    # For 2**e <= x < 2**(e+1), one mantissa step is 2**(e-3).
+    # Clamping e to -6 also gives the subnormal step 2**-9 at zero.
+    _, exponent = xp.frexp(xp.maximum(magnitude, 2.**-6))
+    e = exponent - 1
+    units = xp.rint(xp.ldexp(magnitude, 3 - e)).astype(xp.int32)
+    # Subtract the implicit leading 8 from (e + bias)*8 + units.
+    # Addition carries rounded units == 16 into the next exponent.
+    code = (e + 6) * 8 + units
+    code = xp.where(xp.signbit(x), code | 0x80, code)
+    return Tensor._from_result(xp.where(finite, code, 0x7F).astype(xp.uint8))
+
 
 def dequantize_fp8(quantized: Tensor) -> Tensor:
+    """Decode E4M3FN bytes of any shape to a same-shaped float32 tensor.
+
+    For exponent field E and mantissa M, magnitude is (8+M)*2**(E-10)
+    if E > 0 and M*2**-9 otherwise. Both 0x7f and 0xff represent NaN.
     """
-    Dequantize FP8 E4M3FN (uint8) back to float.
-    """
-    xp = backend.xp
-    def from_fp8_e4m3fn(b: int) -> float:
-        b = int(b)
-        if (b & 0x7F) == 0x7F:
-            return xp.nan  # NaN
-        sign = -1 if (b & 0x80) else 1
-        exp_biased = (b >> 3) & 0x0F
-        mant = b & 0x07
-        if exp_biased == 0:  # Subnormal
-            value = mant / 8.0 * (2 ** -6)
-        else:  # Normal
-            value = (1 + mant / 8.0) * (2 ** (exp_biased - 7))
-        return sign * value
-    v_from_fp8 = xp.vectorize(from_fp8_e4m3fn)
-    dq_data = v_from_fp8(quantized.data).astype(xp.float32)  # Or fp16 if preferred
-    return Tensor(dq_data)
+    xp = backend.get_array_module(quantized.data)
+    bits = quantized.data.astype(xp.uint8, copy=False)
+    exponent = ((bits >> 3) & 15).astype(xp.int32)
+    units = (bits & 7) + 8 * (exponent > 0)
+    value = xp.ldexp(units.astype(xp.float32), xp.maximum(exponent, 1) - 10)
+    signed = xp.where(bits & 0x80, -value, value)
+    return Tensor._from_result(xp.where((bits & 0x7F) == 0x7F, xp.nan, signed), xp.float32)
+
+
+def _check_block_size(block_size):
+    if not isinstance(block_size, (int, np.integer)) or block_size <= 0:
+        raise ValueError(f"block_size must be a positive integer, got {block_size}")
+
 
 def quantize_4bit(tensor: Tensor, block_size: int = 64) -> tuple[Tensor, Tensor, tuple]:
-    """
-    NF4 quantization with double quantization and 4-bit packing.
+    """Encode N floating values in flat blocks of block_size (default 64).
+
+    For each block choose the nearest symmetric NF4 level to x/max(abs(x)),
+    breaking ties toward the lower index. A zero block decodes to zero.
+    Only after level selection is the scale rounded to E4M3FN.
+
     Returns:
-        packed_quantized : Tensor[uint8]   # two 4-bit values per byte
-        scales_q         : Tensor[uint8]   # FP8-encoded per-block scales
-        original_shape   : tuple
+        Tuple of flat uint8 tensors (ceil(N/2) packed bytes and ceil(N/block_size)
+        scale bytes) and the original shape. Storage is non-differentiable.
+
+    Raises:
+        ValueError: If block_size is not a positive integer.
     """
-    xp = backend.xp
-    codebook = xp.asarray(NF4_QUANTILES)
-    original_shape = tensor.shape
-    flat = tensor.data.flatten()
-    numel = flat.shape[0]
-    idx_list = []
-    scale_list = []
+    _check_block_size(block_size)
+    xp = backend.get_array_module(tensor.data)
+    flat = tensor.data.ravel()
+    width = min(block_size, flat.size or 1)
+    padding = -flat.size % width
+    if padding:
+        flat = xp.pad(flat, (0, padding))
+    blocks = flat.reshape(-1, width)
+    scales = xp.max(xp.abs(blocks), axis=1)
+    normalized = (blocks / xp.where(scales == 0, 1, scales)[:, None]).ravel()[:tensor.data.size]
 
-    for i in range(0, numel, block_size):
-        block = flat[i:i + block_size]
-        if block.size == 0:
-            break  # Safety
-        # NF4: map to normal distribution quantiles
-        block_norm = ops.normalize_absmax(block)
+    # Only the two neighbours can minimize distance. Avoid an N x 16 table
+    # and keep all indices on the input device, even for the partial block.
+    levels = xp.asarray(NF4_QUANTILES)
+    upper = xp.searchsorted(levels, normalized).clip(1, 15)
+    lower = upper - 1
+    indices = xp.where(normalized - levels[lower] <= levels[upper] - normalized, lower, upper)
+    packed = Tensor._from_result(pack_4bit(indices))
+    return packed, quantize_fp8(Tensor._from_result(scales)), tensor.shape
 
-        # block_norm[:, None]  (N,1)  –  codebook[None,:]  (1,16)
-        diffs = ops.abs(block_norm[:, None] - codebook[None, :])
-        indices = ops.argmin(diffs, dim=1)
-        idx_list.extend(indices.data.tolist())
-
-        # per-block scale (max abs)
-        scale = ops.max(ops.abs(block))
-        scale_list.append(scale)
-
-    # pack indices into true 4-bit storage
-    quantized_flat = xp.array(idx_list, dtype=xp.int8)
-    packed_data = pack_4bit(quantized_flat)                 # uint8 ndarray
-    packed_tensor = Tensor(packed_data, dtype=xp.uint8)
-
-    # Stack *all* scales to Tensor
-    scales_tensor = ops.stack(scale_list) if scale_list else Tensor(xp.array([], dtype=xp.float32))
-    scales_q = quantize_fp8(scales_tensor)
-
-    return packed_tensor, scales_q, original_shape
 
 def dequantize_4bit(packed: Tensor, scales: Tensor, block_size: int = 64, original_shape: tuple = None) -> Tensor:
-    """Dequantize packed 4-bit back to FP16."""
-    xp = backend.xp
+    """Restore packed NF4 bytes and E4M3FN scale bytes to original_shape in float32.
+
+    Flat value i equals level[code[i]] * scale[i // block_size] (default 64).
+    Pass both flat uint8 tensors returned by quantize_4bit on the same device.
+    Raises ValueError for a missing shape or a nonpositive/noninteger block size.
+    """
+    _check_block_size(block_size)
     if original_shape is None:
-        raise ValueError("original_shape required for dequant")
-    numel = xp.prod(xp.array(original_shape))
+        raise ValueError("Pass original_shape from quantize_4bit to discard nibble padding.")
+    xp = backend.get_array_module(packed.data, scales.data)
+    numel = math.prod(original_shape)
+    indices = unpack_4bit(packed.data, numel)
+    values = xp.asarray(NF4_DEQUANTILES)[indices]
+    decoded = dequantize_fp8(scales).data
+    # Broadcast complete blocks without expanding one scale per element.
+    end = numel - numel % block_size
+    if end:
+        values[:end].reshape(-1, block_size)[:] *= decoded[:end // block_size, None]
+    if end < numel:
+        values[end:] *= decoded[-1]
+    return Tensor._from_result(values.reshape(original_shape))
 
-    # Unpack to flat indices (0-15)
-    unpacked_flat = unpack_4bit(packed.data, numel)  # int8 array
 
-    # Dequantize scales first (double quant)
-    scales = dequantize_fp8(scales)
+def _nf4_weight(tensor, block_size):
+    """Simulate storage even for inference weights, preserving the master graph."""
+    packed, scales, shape = quantize_4bit(tensor, block_size)
+    decoded = dequantize_4bit(packed, scales, block_size, shape)
+    # The unary engine adds each STE contribution via tensor._accumulate_grad.
+    return ops._unary_op(
+        tensor, lambda x: decoded.data, lambda grad, x: grad, "fake_quantize_4bit",
+        rules=(lambda g, y: g,),
+    )
 
-    # Block-wise dequant (handles partial blocks)
-    dequant_flat = []
-    block_idx = 0
-    codebook = xp.asarray(NF4_DEQUANTILES)
-
-    for i in range(scales.shape[0]):
-        cur_block_sz = min(block_size, numel - block_idx)
-        idx_block = unpacked_flat[block_idx : block_idx + cur_block_sz]
-
-        scale = scales[i]
-        # (or keep as Tensor and broadcast: scale * codebook[idx_block])
-        deq_block = codebook[idx_block] * scale.item()
-        dequant_flat.extend(deq_block)
-
-        block_idx += cur_block_sz
-
-    dequant_data = xp.array(dequant_flat).reshape(original_shape)
-    return Tensor(dequant_data)
 
 def fake_quantize_4bit(tensor: Tensor, block_size: int = 64) -> Tensor:
-    """
-    Fake quant for QAT: Quantize to 4-bit NF4, then dequantize back to float.
-    Forward: Simulates quant error.
-    Backward: Straight-through (grads unchanged).
+    """Simulate an NF4 round trip in blocks of block_size (default 64).
+
+    Returns a tensor of the input shape and dtype with identity STE (dx = dy).
+    With gradients disabled or a constant input, returns the input unchanged.
+    Active quantization raises ValueError for a nonpositive/noninteger block size.
     """
     if not backend.is_grad_enabled() or not tensor.requires_grad:
-        return tensor  # No-op if not training
+        return tensor
+    return _nf4_weight(tensor, block_size)
 
-    # Quantize (your function, returns q, s, shape)
-    q, s, shape = quantize_4bit(tensor, block_size=block_size)
-    
-    # Dequantize back to float (simulates but keeps differentiable)
-    deq = dequantize_4bit(q, s, block_size=block_size, original_shape=shape)
-    
-    # For STE: In backward, use custom grad_fn
-    out = Tensor(deq.data, requires_grad=tensor.requires_grad, dtype=tensor.dtype)
-    out.is_leaf = False
-    out.grad_fn = "fake_quantize_4bit"
-    
-    # Define backward: Straight-through (copy input grad to output)
-    def _backward(grad_output: Tensor) -> Tensor:
-        return grad_output  # Ignore quant; pass gradients straight through
-    
-    out._backward = _backward  # Assuming your Tensor has a _backward hook
-    out._prev = {tensor}
 
-    return out
+def fake_quantize_8bit(tensor: Tensor, scale: float, zero_point: float) -> Tensor:
+    """Simulate unsigned per-tensor affine quantization of a floating tensor.
+
+    Unlike PyTorch's integer zero point, a real offset is rounded first.
+    With z = round(zero_point) and q = round(x/scale) + z (ties to even),
+    return scale * (clip(q, 0, 255) - z) in the input shape and dtype.
+    The STE adds dy to dx only where the unclipped q is in [0, 255].
+    NaN stays NaN and receives no gradient, so an error in the input stays visible.
+    PyTorch returns the lower limit of the range, -scale * z, instead.
+
+    Raises:
+        ValueError: If scale is not positive and finite or z is outside [0, 255].
+    """
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError(f"scale must be finite and positive, got {scale}")
+    if not math.isfinite(zero_point) or not 0 <= round(zero_point) <= 255:
+        raise ValueError(f"zero_point must round into [0, 255], got {zero_point}")
+    xp = backend.get_array_module(tensor.data)
+    z = round(zero_point)
+    codes = xp.rint(tensor.data / scale) + z
+    mask = (codes >= 0) & (codes <= 255)
+    return ops._unary_op(
+        tensor, lambda x: (xp.clip(codes, 0, 255) - z) * scale,
+        lambda grad, x: grad * mask, "fake_quantize_8bit",
+        rules=lambda a: (lambda g, y: g * Tensor(mask, dtype=a.dtype, device=a.device),),
+    )

@@ -130,6 +130,30 @@ def _array(path, **options):
     return ArrayDataset(x, y, **options), _rows(x, y), (x, y)
 
 
+@pytest.mark.parametrize("dataset_cls", [ArrayDataset, PairedDataset, DictDataset])
+@pytest.mark.parametrize("dtype", [">f4", ">i8", ">c8"])
+def test_foreign_byte_order_in_loader(device, dataset_cls, dtype):
+    values = np.array([[1, -2], [3, 5]], dtype=dtype)
+    if dtype == ">c8":
+        values.imag = [[-1, 2], [3, 4]]
+    original = values.tobytes()
+    native = values.astype(values.dtype.newbyteorder("="))
+    if dataset_cls is DictDataset:
+        dataset = DictDataset({"x": values}, to_tensor=True)
+        key = "x"
+    else:
+        dataset = dataset_cls(values, np.arange(2), to_tensor=True)
+        key = 0
+
+    # Collation alone can hide a non-native sample by stacking into a new array.
+    sample = dataset[0][key]
+    batch = next(iter(dataloader.DataLoader(dataset, batch_size=2, shuffle=False)))[key]
+    assert_tree(sample, native[0], tensor=True, device=device)
+    assert_tree(batch, native, tensor=True, device=device)
+    assert values.dtype == np.dtype(dtype)
+    assert values.tobytes() == original
+
+
 def _array_of_lists(path, **options):
     x, y = [[1.5, 2.0], [3.0, 4.0]], [7, 8]
     expected = _rows(np.array(x), int64(y))

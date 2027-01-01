@@ -116,6 +116,8 @@ class RandomForestRegressor(Estimator, RegressorMixin):
             counts = _bootstrap_counts(len(X)) if self.bootstrap else None
             estimators.append(tree.fit(X, y, sample_weight=counts))
 
+        # A leaf is a weighted mean, so this bounds every prediction.
+        self._max_target = float(backend.xp.abs(y).max())
         self.estimators_ = estimators
         self.feature_importances_ = _forest_importances(estimators)
         return self
@@ -141,7 +143,14 @@ class RandomForestRegressor(Estimator, RegressorMixin):
             backend.
         """
         X = _check_model_and_X(self, X)
+        # A common power of two leaves room for the sum without changing
+        # the order or precision of ordinary predictions.
+        count = len(self.estimators_)
+        divisor = 1 << count.bit_length()
+        limit = backend.xp.finfo(backend.DTYPE).max / divisor
+        large = self._max_target > limit
         total = backend.xp.zeros(len(X), dtype=backend.DTYPE)
         for prediction in _tree_predictions(self.estimators_, X):
-            total += prediction
-        return Tensor._from_result(total / len(self.estimators_))
+            total += prediction / divisor if large else prediction
+        average = total / count
+        return Tensor._from_result(average * divisor if large else average)

@@ -269,3 +269,19 @@ def test_failed_fit_keeps_the_model(lunar):
     labels = model.labels_.copy()
     assert_rejects(model.fit, np.array([[1.0], [np.nan]]))
     np.testing.assert_array_equal(model.labels_, labels)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("case", ["rounded", "outlier", "tiny", "grid"])
+def test_extreme_coordinates(lunar, request, device, case):
+    _use(lunar, request, device)
+    values, eps = {
+        "rounded": ([0, 0.1e38, 2.9e38, 3e38], 2e37),
+        "outlier": ([-2e38] + [2e38, 2.1e38] * 5, 2e37),
+        "tiny": ([0, 1e-30, 8e-30, 9e-30], 2e-30),
+        "grid": (np.array([-15, -14, 12, 13, 14]) * 2.0**124, 2.0**124),
+    }[case]
+    X = np.column_stack((np.full(len(values), 3e38), values)).astype(np.float32)
+    # Drop the constant coordinate for the oracle to avoid cancellation in its dot products.
+    labels = _check(lunar, X, X[:, 1:].astype(np.float64), eps=eps, min_samples=2)
+    assert np.unique(labels).size == 2

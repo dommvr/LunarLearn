@@ -152,3 +152,57 @@ def test_gpu_matches_sklearn(lunar, gpu, name):
     np.testing.assert_allclose(
         output(model, points, method), getattr(expected, method)(points), rtol=1e-4, atol=1e-5
     )
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("rounds", [13, 15])
+def test_divergent_residuals(lunar, request, device, rounds):
+    from lunarlearn.ml.ensemble import GradientBoostingRegressor
+
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # Two pure leaves: r_m = (1 - lr)**m * y overflows at m=13.
+    X, y = [[0.], [1.]], [-1., 1.]
+    model = GradientBoostingRegressor(n_estimators=rounds).fit(X, y)
+    trees = model.estimators_
+    expected = _as_numpy(model.predict(X))
+    model.learning_rate = 1e3
+    with pytest.raises(ValueError, match="learning_rate"):
+        model.fit(X, y)
+    assert model.estimators_ is trees
+    model.learning_rate = 0.1
+    np.testing.assert_array_equal(_as_numpy(model.predict(X)), expected)
+    with pytest.raises(ValueError, match="y contains"):
+        model.fit(X, [np.inf, 1.])
+
+
+def test_invalid_tree_option_is_not_divergence(lunar, monkeypatch):
+    from lunarlearn.ml.ensemble import GradientBoostingRegressor
+    from lunarlearn.ml.ensemble import gradient_boosting_regressor as module
+
+    def reject(self, X, y):
+        raise ValueError("min_samples_leaf is wrong")
+
+    # The residuals are finite, so the error of the tree must reach the user unchanged.
+    monkeypatch.setattr(module.DecisionTreeRegressor, "fit", reject)
+    with pytest.raises(ValueError, match="^min_samples_leaf is wrong$"):
+        GradientBoostingRegressor(n_estimators=1).fit([[0.0], [1.0]], [-1.0, 1.0])
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_large_initial_mean(lunar, request, device, sign):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    X = np.arange(60.0)[:, None]
+    y = sign * np.repeat([1e37, 3.4e38], 30).astype(np.float32).astype(np.float64)
+    options = dict(max_depth=1, n_estimators=3)
+    expected = sk.GradientBoostingRegressor(**options).fit(X, y)
+    model = fit(REGRESSOR, X, y, **options)
+    assert model.init_ == pytest.approx(y.mean(), rel=2e-6)
+    np.testing.assert_allclose(output(model, X), expected.predict(X), rtol=2e-6)

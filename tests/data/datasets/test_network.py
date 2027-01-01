@@ -89,6 +89,7 @@ def test_real_data(tmp_path, name, n, width, classes):
         ("oxford_iiit_pet", 0),
         ("oxford_iiit_pet", 1),
         ("goodbooks_10k", 0),
+        ("tiny_stories", 0),
     ],
 )
 def test_large_file_header(tmp_path, monkeypatch, name, index):
@@ -128,6 +129,19 @@ def test_large_file_header(tmp_path, monkeypatch, name, index):
         assert response.status in (200, 206)
         assert response.headers.get_content_type() != "text/html"
         assert response.read(1024)
+
+
+def test_tiny_stories_valid(tmp_path):
+    # 22.5 MB with the MD5 check of the loader. Counts and ends from str.split on
+    # the full file on the pod (F8.14). The first story starts mid-sentence.
+    stories = datasets.load_tiny_stories(split="valid", data_home=tmp_path, return_text=True)
+    assert len(stories) == 27630
+    assert stories[0].startswith("u don't have to be scared of the loud dog")
+    assert stories[1000].startswith("Mama and Papa said that it was time for bed.")
+    assert stories[-1].endswith("Cally and her friends saved the oasis and were very happy.")
+    assert datasets.load_tiny_stories(
+        split="valid", data_home=tmp_path, return_text=True, max_stories=1001
+    ) == stories[:1001]
 
 
 def test_20newsgroups(tmp_path, monkeypatch):

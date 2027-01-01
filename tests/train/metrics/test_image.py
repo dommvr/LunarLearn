@@ -369,3 +369,21 @@ def test_inception_batches(lunar, device, tensor):
             assert metric.compute(data) == pytest.approx(expected, rel=tol)
             metric.reset()
             assert metric.value() == 0.0
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_fid_zero_covariance_after_nan(lunar, gpu, dtype):
+    from lunarlearn.train.metrics import FID
+    from lunarlearn.train.metrics.utils import _matrix_sqrt
+
+    # Keep the default backend on CPU. The covariance selects the eigensolver.
+    zero = gpu.zeros((3, 3), dtype=dtype)
+    for _ in range(4):
+        gpu.linalg.eigh(gpu.full_like(zero, gpu.inf))
+        root = _matrix_sqrt(zero)
+        assert isinstance(root, gpu.ndarray)
+        np.testing.assert_array_equal(root.get(), np.zeros((3, 3)))
+    x = gpu.zeros((8, 3), dtype=dtype)
+    gpu.linalg.eigh(gpu.full_like(zero, gpu.inf))
+    assert FID()(x, x + 1) == pytest.approx(3.0)

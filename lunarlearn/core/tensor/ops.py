@@ -261,32 +261,108 @@ _activation_hooks_suppressed = ContextVar("activation_hooks_suppressed", default
 
 
 @contextmanager
-def _suppress_activation_hooks():
-    """Keep autograd active while a composite operation builds its result."""
-    token = _activation_hooks_suppressed.set(True)
+def _suppress_activation_hooks(suppress=True):
+    """Keep autograd active while a composite operation builds its result.
+
+    False runs the hooks again in this block, for a forward pass repeated during backward.
+    """
+    token = _activation_hooks_suppressed.set(suppress)
     try:
         yield
     finally:
         _activation_hooks_suppressed.reset(token)
 
 
-def _parents(*tensors):
+def _parents(tensors):
     """Return the distinct operands of an operation in their original order.
 
     Autograd adds up gradients in the order in which it visits parents. Floating-point
     addition is not associative, so that order affects the last bits of the result. A set
     would order tensors by memory address, which changes between runs.
     """
+    # Reuse the tuple needed by the tensor rules for the two common cases.
+    if len(tensors) == 1 or (len(tensors) == 2 and tensors[0] is not tensors[1]):
+        return tensors
     return tuple(dict.fromkeys(tensors))
 
-def _record_backward(out, backward, *parents):
+def _record_backward(out, backward, *parents, rules=None):
     """Attach the backward rule or carry external checkpoint inputs forward."""
     out._inherit_grad(*parents)
     if out.requires_grad:
         out._backward = backward
-        out._prev = _parents(*parents)
+        out._prev = _parents(parents)
+        # Array rules accumulate repeated operands themselves. Tensor rules
+        # need one entry per occurrence, e.g. both factors in x * x.
+        if rules is not None:
+            out._tensor_rules = (parents, rules)
     else:
         _record_checkpoint_inputs(out, *parents)
+
+def _record_fusion(out, backward, composite, *parents):
+    """Keep the fast array backward and one joint replay rule for all operands."""
+    _record_backward(out, backward, *parents)
+    if out.requires_grad:
+        out._tensor_rules = _composite_rule(composite, *parents)
+    return _apply_activation_hooks(out, *parents)
+
+
+def _composite_rule(fn, *parents):
+    """Replay the unfused forward only when a differentiable gradient is requested."""
+    from lunarlearn.amp import amp
+    from .utils import _backend_settings, _replay_autocast, _replay_backend
+
+    settings = _backend_settings()
+    casting = amp.STATE.enabled, amp.STATE.compute_dtype
+
+    def replay(grad, out, needed):
+        # The outer pass runs hooks and combines all uses of each input.
+        # Stop here even if one of the inputs depends on another.
+        with _replay_backend(settings), _replay_autocast(*casting), backend.custom_kernels(False):
+            result = fn(*parents)
+        contributions = result._backpropagate(grad, stop_at=set(parents), create_graph=True)
+        return contributions.items()
+
+    return replay
+
+
+def _linear_node(x, apply, adjoint, name):
+    """Apply L to x. The derivative of L is L, so each reverse pass swaps L and L.T."""
+    data = apply(x.data)
+    # A reshape, slice or broadcast may return x itself or a read-only view.
+    out = Tensor(data, dtype=data.dtype, device=x.device)
+    out.is_leaf = False
+    out.grad_fn = name
+
+    def _backward(grad):
+        x._accumulate_grad(adjoint(grad))
+
+    _record_backward(out, _backward, x, rules=(
+        lambda g, y: _linear_node(g, adjoint, apply, name),
+    ))
+    return out
+
+
+def _linear_rule(g, output, forward):
+    """Use the existing array backward as L.T without accumulating into parent."""
+    # Bind L.T only in create_graph mode. Keep the rule and its parent, never
+    # the output itself, as the linear node may survive the original graph.
+    parent, = output._prev
+    backward, name = output._backward, output.grad_fn
+
+    def adjoint(grad):
+        # L.T acts on the seed, even if the original input has since been frozen.
+        saved, tracked = parent.grad, parent.requires_grad
+        try:
+            parent.requires_grad = True
+            parent.grad = None
+            backward(grad)
+            return parent.grad
+        finally:
+            parent.grad = saved
+            parent.requires_grad = tracked
+
+    return _linear_node(g, adjoint, forward, name)
+
 
 def _apply_activation_hooks(out, *inputs):
     """Pass an operation's output through the activation hooks of its inputs.
@@ -304,7 +380,13 @@ def _apply_activation_hooks(out, *inputs):
     """
     if _activation_hooks_suppressed.get():
         return out
-    for t in _parents(*(operand for operand in inputs if isinstance(operand, Tensor))):
+    # Most nodes have no hooks. Only build a distinct list if a hook will run.
+    for operand in inputs:
+        if isinstance(operand, Tensor) and operand._activation_hooks:
+            break
+    else:
+        return out
+    for t in _parents(tuple(operand for operand in inputs if isinstance(operand, Tensor))):
         for hook in t._activation_hooks:
             new_out = hook(out)
             if new_out is not None:
@@ -568,7 +650,7 @@ def unary_op(a: Tensor, op, grad_fn, name):
     """
     return _unary_op(a, op, grad_fn, name, copy_result=True)
 
-def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=True, copy_result=False):
+def _unary_op(a, op, grad_fn, name, *, rules=None, promote_integral=False, preserve_dtype=True, copy_result=False):
     """Apply a unary operation, optionally promoting integer and boolean inputs.
 
     Transcendental functions need a floating dtype for the calculation and result.
@@ -597,7 +679,7 @@ def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=Tr
             (grad_a,) = grad_a
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=rules)
     return _apply_activation_hooks(out, a)
 
 def _exp_impl(a: Tensor) -> Tensor:
@@ -607,6 +689,7 @@ def _exp_impl(a: Tensor) -> Tensor:
         op=xp.exp,
         grad_fn=lambda grad_out, a_data: grad_out * xp.exp(a_data),
         name="exp",
+        rules=lambda a: (lambda g, y: g * y,),
         promote_integral=True,
     )
 
@@ -629,6 +712,7 @@ def _log_impl(a: Tensor) -> Tensor:
         op=xp.log,
         grad_fn=lambda grad_out, a_data: grad_out / a_data,
         name="log",
+        rules=lambda a: (lambda g, y: g / a,),
         promote_integral=True,
     )
 
@@ -652,6 +736,7 @@ def _sin_impl(a: Tensor) -> Tensor:
         # d sin(x)/dx = cos(x)
         grad_fn=lambda grad_out, a_data: grad_out * xp.cos(a_data),
         name="sin",
+        rules=lambda a: (lambda g, y: g * cos(a),),
         promote_integral=True,
     )
 
@@ -681,6 +766,7 @@ def _cos_impl(a: Tensor) -> Tensor:
         # d cos(x)/dx = -sin(x)
         grad_fn=lambda grad_out, a_data: -grad_out * xp.sin(a_data),
         name="cos",
+        rules=lambda a: (lambda g, y: -g * sin(a),),
         promote_integral=True,
     )
 
@@ -709,6 +795,7 @@ def _sqrt_impl(a: Tensor) -> Tensor:
         op=xp.sqrt,
         grad_fn=lambda grad_out, a_data: grad_out / (2 * xp.sqrt(a_data)),
         name="sqrt",
+        rules=lambda a: (lambda g, y: g / (2 * y),),
         promote_integral=True,
     )
 
@@ -731,6 +818,7 @@ def _abs_impl(a: Tensor) -> Tensor:
         op=xp.abs,
         grad_fn=lambda grad_out, a_data: (grad_out * xp.sign(a_data),),
         name="abs",
+        rules=lambda a: (lambda g, y: g * xp.sign(a.data),),
         preserve_dtype=False,
     )
 
@@ -751,7 +839,8 @@ def _neg_impl(a: Tensor) -> Tensor:
         a,
         op=lambda x: -x,
         grad_fn=lambda grad_out, a_data: (-grad_out,),
-        name="neg"
+        name="neg",
+        rules=lambda a: (lambda g, y: -g,),
     )
 
 def neg(a: Tensor) -> Tensor:
@@ -829,7 +918,20 @@ def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
         grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(grad * _vector_norm_grad(values, magnitude, norm_value, ord, axis))
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        grad = g.reshape(norm_value.shape)
+        if ord == 2:
+            r = y.reshape(norm_value.shape)
+            return grad * (a / where(norm_value == 0, 1, r))
+        if ord in (0, 1, math.inf, -math.inf):
+            # The direction is constant between changes of sign or extreme index.
+            return grad * _vector_norm_grad(values, magnitude, norm_value, ord, axis)
+        raise NotImplementedError(
+            f"No differentiable backward for norm with ord={ord}. "
+            "Use 0, 1, 2 or +/-inf, or set create_graph=False."
+        )
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def norm(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
@@ -913,7 +1015,15 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
         grad_a = xp.where(inside, grad_out, 0)
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        inside = xp.ones_like(values, dtype=bool)
+        if a_min is not None:
+            inside = inside & (values > a_min)
+        if a_max is not None:
+            inside = inside & (values < a_max)
+        return _sum_to(where(inside, g, 0), a.shape)
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def clip(a: Tensor, a_min, a_max) -> Tensor:
@@ -954,6 +1064,7 @@ def _erf_impl(a: Tensor) -> Tensor:
         op=lambda data: _error_function(data, math.erf),
         grad_fn=_erf_grad,
         name="erf",
+        rules=lambda a: (lambda g, y: g * (2 / math.sqrt(math.pi)) * exp(-a * a),),
         promote_integral=True,
     )
 
@@ -979,6 +1090,7 @@ def _erfc_impl(a: Tensor) -> Tensor:
         op=lambda data: _error_function(data, math.erfc),
         grad_fn=lambda grad_out, data: -_erf_grad(grad_out, data),
         name="erfc",
+        rules=lambda a: (lambda g, y: -g * (2 / math.sqrt(math.pi)) * exp(-a * a),),
         promote_integral=True,
     )
 
@@ -1016,7 +1128,17 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     """
     return _elementwise_op(a, b, op, grad_fn, name, copy_result=True)
 
-def _elementwise_op(a, b, op, grad_fn, name, *, copy_result=False):
+def _sum_to(g, shape):
+    """Undo broadcasting with differentiable reductions."""
+    while g.ndim > len(shape):
+        g = g.sum(axis=0)
+    for axis, size in enumerate(shape):
+        if size == 1 and g.shape[axis] != 1:
+            g = g.sum(axis=axis, keepdims=True)
+    return g
+
+
+def _elementwise_op(a, b, op, grad_fn, name, *, rules=None, copy_result=False):
     """Apply a binary operation. Set `copy_result` if it may return an input or a view of one."""
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
@@ -1044,7 +1166,7 @@ def _elementwise_op(a, b, op, grad_fn, name, *, copy_result=False):
         if b.requires_grad:
             b._accumulate_grad(unbroadcast(grad_b, b.shape))
 
-    _record_backward(out, _backward, a, b)
+    _record_backward(out, _backward, a, b, rules=rules)
     return _apply_activation_hooks(out, a, b)
 
 def _add_impl(a: Tensor, b: Tensor) -> Tensor:
@@ -1054,7 +1176,9 @@ def _add_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.add,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out, 
                                                   grad_out),
-                                                  name="add"
+        name="add",
+        rules=lambda a, b: (lambda g, y: _sum_to(g, a.shape),
+                            lambda g, y: _sum_to(g, b.shape)),
     )
 
 def add(a: Tensor, b: Tensor) -> Tensor:
@@ -1077,7 +1201,9 @@ def _subtract_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.subtract,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out, 
                                                   -grad_out),
-                                                  name="subtract"
+        name="subtract",
+        rules=lambda a, b: (lambda g, y: _sum_to(g, a.shape),
+                            lambda g, y: _sum_to(-g, b.shape)),
     )
 
 def subtract(a: Tensor, b: Tensor) -> Tensor:
@@ -1100,7 +1226,9 @@ def _multiply_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.multiply,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out * b_data, 
                                                   grad_out * a_data),
-                                                  name="multiply"
+        name="multiply",
+        rules=lambda a, b: (lambda g, y: _sum_to(g * b, a.shape),
+                            lambda g, y: _sum_to(g * a, b.shape)),
     )
 
 def multiply(a: Tensor, b: Tensor) -> Tensor:
@@ -1128,7 +1256,9 @@ def _divide_impl(a: Tensor, b: Tensor) -> Tensor:
         op=xp.divide,
         grad_fn=lambda grad_out, a_data, b_data: (grad_out / b_data, 
                                                   -grad_out * a_data / (b_data**2)),
-                                                  name="divide"
+        name="divide",
+        rules=lambda a, b: (lambda g, y: _sum_to(g / b, a.shape),
+                            lambda g, y: _sum_to(-g * y / b, b.shape)),
     )
 
 def divide(a: Tensor, b: Tensor) -> Tensor:
@@ -1160,6 +1290,20 @@ def _power_grads(grad_out, a_data, b_data, grad_exponent):
     grad_b = xp.where(zero, 0, grad_out * a_data ** b_data * xp.log(xp.where(zero, 1, a_data)))
     return grad_a, grad_b
 
+def _power_rules(a, b):
+    def base(g, y):
+        # Mask the exponent before raising zero to a negative power.
+        zero = b.data == 0
+        exponent = where(zero, 0, b - 1)
+        return _sum_to(where(zero, 0, g * b * a ** exponent), a.shape)
+
+    def exponent(g, y):
+        zero = (a.data == 0) & (b.data >= 0)
+        return _sum_to(where(zero, 0, g * y * log(where(zero, 1, a))), b.shape)
+
+    return base, exponent
+
+
 def _power_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
@@ -1179,7 +1323,8 @@ def _power_impl(a: Tensor, b: Tensor) -> Tensor:
         a, b,
         op=op,
         grad_fn=lambda grad, base, exponent: _power_grads(grad, base, exponent, b.requires_grad),
-        name="power"
+        name="power",
+        rules=_power_rules,
     )
 
 def power(a: Tensor, b: Tensor) -> Tensor:
@@ -1210,6 +1355,11 @@ def _extremum_grads(grad_out, tie, a_loses, b_loses):
     shared = xp.where(tie, grad_out / 2, grad_out)
     return xp.where(a_loses, 0, shared), xp.where(b_loses, 0, shared)
 
+def _extremum_rule(g, a, b, loses):
+    shared = where(a.data == b.data, g / 2, g)
+    return _sum_to(where(loses, 0, shared), a.shape)
+
+
 def _maximum_impl(a: Tensor, b: Tensor) -> Tensor:
     xp = _array_module(a, b)
     return _elementwise_op(
@@ -1218,7 +1368,9 @@ def _maximum_impl(a: Tensor, b: Tensor) -> Tensor:
         grad_fn=lambda grad_out, a_data, b_data: _extremum_grads(
             grad_out, a_data == b_data, a_data < b_data, a_data > b_data
         ),
-        name="maximum"
+        name="maximum",
+        rules=lambda a, b: (lambda g, y: _extremum_rule(g, a, b, a.data < b.data),
+                            lambda g, y: _extremum_rule(g, b, a, b.data < a.data)),
     )
 
 def maximum(a: Tensor, b: Tensor) -> Tensor:
@@ -1246,7 +1398,9 @@ def _minimum_impl(a: Tensor, b: Tensor) -> Tensor:
         grad_fn=lambda grad_out, a_data, b_data: _extremum_grads(
             grad_out, a_data == b_data, a_data > b_data, a_data < b_data
         ),
-        name="minimum"
+        name="minimum",
+        rules=lambda a, b: (lambda g, y: _extremum_rule(g, a, b, a.data > b.data),
+                            lambda g, y: _extremum_rule(g, b, a, b.data > a.data)),
     )
 
 def minimum(a: Tensor, b: Tensor) -> Tensor:
@@ -1294,7 +1448,10 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
             grad_b = xp.where(mask, 0, grad_out)
             b._accumulate_grad(unbroadcast(grad_b, b.shape))
 
-    _record_backward(out, _backward, a, b)
+    _record_backward(out, _backward, a, b, rules=(
+        lambda g, y: _sum_to(where(mask, g, 0), a.shape),
+        lambda g, y: _sum_to(where(mask, 0, g), b.shape),
+    ))
     return _apply_activation_hooks(out, a, b)
 
 def where(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
@@ -1561,7 +1718,9 @@ def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
         grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(xp.broadcast_to(grad, a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.sum(v, axis=axis, keepdims=keepdims, dtype=dtype)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
@@ -1605,7 +1764,9 @@ def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
         grad = xp.flip(xp.cumsum(xp.flip(grad, axis=dim), axis=dim), axis=dim)
         a._accumulate_grad(grad.reshape(a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: xp.cumsum(v, axis=axis, dtype=dtype).reshape(shape)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def cumsum(a: Tensor, axis: int = -1) -> Tensor:
@@ -1625,6 +1786,13 @@ def cumsum(a: Tensor, axis: int = -1) -> Tensor:
         ValueError: If `axis` is outside the input rank.
     """
     return dispatch_amp("cumsum", _cumsum_impl, a, axis=axis)
+
+def _divide_mean_grad(grad, count):
+    """Divide before broadcasting, keeping counts above 65504 finite in half precision."""
+    if grad.dtype == backend.C_DTYPE:
+        wide = grad.astype(_scatter_sum_dtype(grad.dtype))
+        return (wide / count).astype(grad.dtype)
+    return grad / count
 
 def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
@@ -1646,14 +1814,18 @@ def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
             a._accumulate_grad(xp.zeros_like(a.data))
             return
         grad = _restore_reduced_axes(grad_out, axis, keepdims)
-        a._accumulate_grad(xp.broadcast_to(grad / count, a.shape))
+        a._accumulate_grad(xp.broadcast_to(_divide_mean_grad(grad, count), a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.mean(v, axis=axis, keepdims=keepdims)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
-    Reduction mean: out = mean(a)
+    Average each group of n values along the reduced axes: sum(a) / n.
+    Each input receives 1/n of the upstream gradient, even when n exceeds
+    the largest finite float16 value.
 
     Args:
         a (Tensor): Input tensor.
@@ -1661,7 +1833,8 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Mean tensor. Bool and integer inputs give the backend dtype.
+        Tensor: The reduced axes are removed or kept with length 1 if
+        keepdims=True. Bool and integer inputs give the backend dtype.
 
     Raises:
         TypeError: If `axis` contains a value that is not an integer.
@@ -1691,7 +1864,13 @@ def _extreme_reduction(a, axis, keepdims, reduce, name):
         shared = (grad / count).astype(grad.dtype, copy=False)
         a._accumulate_grad(xp.where(tied, shared, 0))
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        extrema = _restore_reduced_axes(data, axis, keepdims)
+        tied = (a.data == extrema) | (xp.isnan(a.data) & xp.isnan(extrema))
+        shared = g.reshape(extrema.shape) / _count_ties(tied, axis, g.dtype)
+        return where(tied, shared, 0)
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def _max_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
@@ -1914,6 +2093,33 @@ def logsumexp(a: Tensor, axis=None, keepdims=False) -> Tensor:
 # Matrix operations
 # ============================================================
 
+def _swap_last(x):
+    """Transpose the matrix axes only, keeping all batch axes in place."""
+    return transpose(x, (*range(x.ndim - 2), -1, -2))
+
+
+def _matmul_rules(a, b):
+    def restore_axes(g):
+        # A left vector loses its row axis, a right vector its column axis.
+        if b.ndim == 1:
+            g = g[..., None]
+        if a.ndim == 1:
+            g = g[..., None, :]
+        return g
+
+    def left(g, y):
+        shape = (1, *a.shape) if a.ndim == 1 else a.shape
+        right_t = b[None, :] if b.ndim == 1 else _swap_last(b)
+        return _sum_to(restore_axes(g) @ right_t, shape).reshape(a.shape)
+
+    def right(g, y):
+        shape = (*b.shape, 1) if b.ndim == 1 else b.shape
+        left_t = a[:, None] if a.ndim == 1 else _swap_last(a)
+        return _sum_to(left_t @ restore_axes(g), shape).reshape(b.shape)
+
+    return left, right
+
+
 def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, device=_operand_device(a, b))
     b = ensure_tensor(b, device=a.device)
@@ -1950,7 +2156,7 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
             grad_b = left.swapaxes(-1, -2) @ grad
             b._accumulate_grad(unbroadcast(grad_b, right.shape).reshape(b.shape))
 
-    _record_backward(out, _backward, a, b)
+    _record_backward(out, _backward, a, b, rules=_matmul_rules)
     return _apply_activation_hooks(out, a, b)
 
 def matmul(a: Tensor, b: Tensor) -> Tensor:
@@ -1970,6 +2176,27 @@ def matmul(a: Tensor, b: Tensor) -> Tensor:
         ValueError: If the matrix or batch dimensions are incompatible.
     """
     return dispatch_amp("matmul", _matmul_impl, a, b)
+
+def _dot_rules(a, b):
+    if a.ndim == 0 or b.ndim == 0:
+        return (lambda g, y: _sum_to(g * b, a.shape),
+                lambda g, y: _sum_to(g * a, b.shape))
+
+    # With the contracted axis last, dot is a matrix of all pairs of rows.
+    right_shape = (*b.shape[:-2], b.shape[-1], b.shape[-2]) if b.ndim > 1 else b.shape
+    rows = math.prod(a.shape[:-1])
+    cols = math.prod(right_shape[:-1])
+
+    def left(g, y):
+        right = _swap_last(b) if b.ndim > 1 else b
+        return (g.reshape(rows, cols) @ right.reshape(cols, a.shape[-1])).reshape(a.shape)
+
+    def right(g, y):
+        grad = g.reshape(rows, cols).T @ a.reshape(rows, a.shape[-1])
+        return _swap_last(grad.reshape(right_shape)) if b.ndim > 1 else grad.reshape(b.shape)
+
+    return left, right
+
 
 def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, device=_operand_device(a, b))
@@ -2009,7 +2236,7 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
             grad_b = grad.T @ a.data.reshape(rows, a.shape[-1]).astype(dtype, copy=False)
             b._accumulate_grad(xp.moveaxis(grad_b.reshape(right.shape), -1, axis))
 
-    _record_backward(out, _backward, a, b)
+    _record_backward(out, _backward, a, b, rules=_dot_rules)
     return _apply_activation_hooks(out, a, b)
 
 def dot(a: Tensor, b: Tensor) -> Tensor:
@@ -2066,7 +2293,9 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
             return
         a._accumulate_grad(grad_out.reshape(a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
@@ -2112,7 +2341,9 @@ def _transpose_impl(a: Tensor, axes=None) -> Tensor:
             inverse = tuple(inverse)
         a._accumulate_grad(xp.transpose(grad_out, axes=inverse))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.transpose(v, axes=axes)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def transpose(a: Tensor, axes=None) -> Tensor:
@@ -2149,7 +2380,9 @@ def _reshape_impl(a: Tensor, new_shape) -> Tensor:
         grad_a = _pack_sample_last(grad_out).reshape(a.shape)
         a._accumulate_grad(grad_a)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def reshape(a: Tensor, new_shape) -> Tensor:
@@ -2207,7 +2440,9 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
             grad = xp.moveaxis(accumulated, 0, axis)
         a._accumulate_grad(grad.astype(grad_out.dtype, copy=False))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.pad(v, pad_width, mode=mode)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
@@ -2232,6 +2467,20 @@ def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
             'constant', 'edge', 'reflect', 'symmetric', or 'wrap'.
     """
     return dispatch_amp("pad", _pad_impl, a, pad_width, mode=mode, constant_values=constant_values)
+
+def _join_rules(tensors, axis, stack=False):
+    """Slice the incoming gradient once per operand, including repeated tensors."""
+    offset = 0
+    rules = []
+    for i, t in enumerate(tensors):
+        dim = 0 if axis is None else axis % (t.ndim + int(stack))
+        size = t.size if axis is None else (1 if stack else t.shape[dim])
+        part = i if stack else _index_slice(offset, offset + size)
+        index = (_index_slice(None),) * dim + (part,)
+        rules.append(lambda g, y, index=index, shape=t.shape: g[index].reshape(shape))
+        offset += size
+    return rules
+
 
 def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
     axis = _integer(axis, "axis")
@@ -2260,7 +2509,7 @@ def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
             if t.requires_grad:
                 t._accumulate_grad(g.reshape(t.shape))
 
-    _record_backward(out, _backward, *tensors)
+    _record_backward(out, _backward, *tensors, rules=lambda *ts: _join_rules(ts, axis))
     return _apply_activation_hooks(out, *tensors)
 
 def concatenate(tensors: list[Tensor], axis=0) -> Tensor:
@@ -2311,7 +2560,7 @@ def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
             if t.requires_grad:
                 t._accumulate_grad(xp.take(grad_out, i, axis=axis))
 
-    _record_backward(out, _backward, *tensors)
+    _record_backward(out, _backward, *tensors, rules=lambda *ts: _join_rules(ts, axis, stack=True))
 
     return _apply_activation_hooks(out, *tensors)
 
@@ -2359,7 +2608,9 @@ def _split_impl(a: Tensor, sections, axis=0):
             grad[region] = grad_out
             a._accumulate_grad(grad)
 
-        _record_backward(out, _backward, a)
+        _record_backward(out, _backward, a, rules=(
+            lambda g, y: _linear_rule(g, y, lambda v: v[region]),
+        ))
         return _apply_activation_hooks(out, a)
 
     return [make_output(part, start) for part, start in zip(data_splits, starts, strict=True)]
@@ -2397,7 +2648,9 @@ def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
             return
         a._accumulate_grad(grad_out.reshape(a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def squeeze(a: Tensor, axis=None) -> Tensor:
@@ -2434,7 +2687,9 @@ def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
         # Inserting singleton axes changes shape without changing element order.
         a._accumulate_grad(grad_out.reshape(a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: v.reshape(shape)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def unsqueeze(a: Tensor, axis: int) -> Tensor:
@@ -2501,7 +2756,9 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
             grad_a = grad_a.astype(a.dtype, copy=False)
         a._accumulate_grad(grad_a)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: v[slices]),
+    ))
     return _apply_activation_hooks(out, a)
 
 def slice(a: Tensor, slices) -> Tensor:
@@ -2541,7 +2798,9 @@ def _flip_impl(a: Tensor, axis=None) -> Tensor:
         grad_input = xp.flip(grad_out, axis=axis)
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.flip(v, axis=axis)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def flip(a: Tensor, axis=None) -> Tensor:
@@ -2577,7 +2836,9 @@ def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
         inverse_shift = tuple(-value for value in shift) if isinstance(shift, tuple) else -shift
         a._accumulate_grad(xp.roll(grad_out, inverse_shift, axis=axis))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.roll(v, shift, axis=axis)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def roll(a: Tensor, shift, axis=None) -> Tensor:
@@ -2711,7 +2972,9 @@ def _trace_impl(a: Tensor) -> Tensor:
         # Only the main diagonal contributes, even for rectangular matrices.
         a._accumulate_grad(grad_out * xp.eye(*a.shape, dtype=a.dtype))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.trace(v, dtype=dtype)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def trace(a: Tensor) -> Tensor:
@@ -2927,7 +3190,9 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
         xp.add.at(target, positions, upstream)
         a._accumulate_grad(grad.astype(a.dtype, copy=False))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.repeat(v, repeats, axis=axis)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def repeat(a: Tensor, repeats, axis=None) -> Tensor:
@@ -2973,7 +3238,9 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
         grad = grad_out.reshape(interleaved).sum(axis=tuple(range(0, 2 * rank, 2)))
         a._accumulate_grad(grad.reshape(a.shape))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.tile(v, reps)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def tile(a: Tensor, reps: tuple) -> Tensor:
@@ -3021,7 +3288,9 @@ def _tril_impl(a: Tensor, k: int = 0) -> Tensor:
 
         a._accumulate_grad(grad_in)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.tril(v, k=k)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def tril(a: Tensor, k: int = 0) -> Tensor:
@@ -3057,7 +3326,9 @@ def _expand_impl(a: Tensor, shape: tuple) -> Tensor:
         grad_out = unbroadcast(grad_out, a.shape)
         a._accumulate_grad(grad_out)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: xp.broadcast_to(v, shape)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def expand(a: Tensor, shape: tuple) -> Tensor:
@@ -3094,7 +3365,14 @@ def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> 
         projection = xp.sum((data.conj() * grad).real, axis=axis, keepdims=True)
         a._accumulate_grad(grad - direction * projection)
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        r = norm(a, ord=2, axis=axis, keepdims=True, eps=0)
+        direction = a / where(norm_value == 0, 1, r)
+        # Reuse the saved divisor even for a mutable epsilon. Only r varies.
+        grad = g / (r - norm_value + divisor)
+        return grad - direction * sum(y * grad, axis=axis, keepdims=True)
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def normalize(a: Tensor, axis=None, epsilon=1e-8):
@@ -3215,7 +3493,9 @@ def _sort_impl(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tens
         xp.put_along_axis(grad, idx, grad_out, axis=dim)
         a._accumulate_grad(grad)
 
-    _record_backward(values_tensor, _backward, a)
+    _record_backward(values_tensor, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.take_along_axis(v, idx, axis=dim)),
+    ))
     return _apply_activation_hooks(values_tensor, a), indices_tensor
 
 def sort(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Tensor]:
@@ -3269,11 +3549,19 @@ def searchsorted(sorted_sequence: Tensor, values: Tensor, side: str = "left") ->
     """
     return dispatch_amp("searchsorted", _searchsorted_impl, sorted_sequence, values, side=side)
 
-def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
+def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1,
+                 split_groups: int = 1) -> Tensor:
+    """Optionally expose adjacent channel groups before the columns enter the graph."""
     from lunarlearn.core.tensor.utils import im2col, col2im
     X = ensure_tensor(X)
     kernel_size, s, dilation = map(_own_sequence, (kernel_size, s, dilation))
+    custom = backend.CUSTOM_KERNELS
     data = im2col(X.data, kernel_size, s, dilation, groups)
+    column_shape = data.shape
+    if split_groups > 1:
+        # Only this node owns the fresh buffer. Tensor.reshape would keep a second copy.
+        rows, positions = column_shape
+        data = data.reshape(split_groups, rows // split_groups, positions)
     out = Tensor._from_result(data, X.dtype)
     out.is_leaf = False
     out.grad_fn = "im2col"
@@ -3284,11 +3572,21 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
         if not X.requires_grad:
             return
         
-        # Gradient w.r.t. input X comes from col2im of upstream gradient
-        dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
+        if split_groups > 1:
+            grad_out = grad_out.reshape(column_shape)
+        with backend.custom_kernels(custom):
+            dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
         X._accumulate_grad(dX)
 
-    _record_backward(out, _backward, X)
+    def forward(v):
+        with backend.custom_kernels(custom):
+            columns = im2col(v, kernel_size, s, dilation, groups)
+        if split_groups > 1:
+            rows, positions = column_shape
+            return columns.reshape(split_groups, rows // split_groups, positions)
+        return columns
+
+    _record_backward(out, _backward, X, rules=(lambda g, y: _linear_rule(g, y, forward),))
     return _apply_activation_hooks(out, X)
 
 def im2col(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3331,7 +3629,9 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
         dcols = im2col(grad_out, kernel_size, s, dilation, groups)
         cols._accumulate_grad(dcols)
 
-    _record_backward(out, _backward, cols)
+    _record_backward(out, _backward, cols, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: col2im(v, shape, kernel_size, s, dilation, groups)),
+    ))
     return _apply_activation_hooks(out, cols)
 
 def col2im(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3380,7 +3680,12 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
         dX = dX.transpose(perm)
         X._accumulate_grad(dX)
 
-    _record_backward(out, _backward, X)
+    # Flatten the input grid with the batch axis last, independent of the window geometry.
+    def forward(v, shape=out.shape):
+        xp = backend.get_array_module(v)
+        return xp.moveaxis(v, 0, -1).reshape(shape)
+
+    _record_backward(out, _backward, X, rules=(lambda g, y: _linear_rule(g, y, forward),))
     return _apply_activation_hooks(out, X)
 
 def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3429,7 +3734,11 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
         )
         cols._accumulate_grad(dcols)
 
-    _record_backward(out, _backward, cols)
+    _record_backward(out, _backward, cols, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v, shape=y.shape: col2im_transpose(
+            v, X_shape, kernel_size, s, shape, padding, dilation, groups
+        )),
+    ))
     return _apply_activation_hooks(out, cols)
 
 def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
@@ -3491,7 +3800,9 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
             xp.add.at(grad, tuple(coords), grad_out)
         a._accumulate_grad(grad.astype(a.dtype, copy=False))
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: _linear_rule(g, y, lambda v: xp.take_along_axis(v, positions, axis=dim)),
+    ))
     return _apply_activation_hooks(out, a, index)
 
 def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
@@ -3615,6 +3926,7 @@ def _tanh_impl(a: Tensor) -> Tensor:
         op=xp.tanh,
         grad_fn=lambda grad_out, a_data: grad_out * (1 - xp.tanh(a_data) ** 2),
         name="tanh",
+        rules=lambda a: (lambda g, y: g * (1 - y * y),),
         promote_integral=True,
     )
 
@@ -3637,6 +3949,7 @@ def _relu_impl(a: Tensor) -> Tensor:
         op=lambda data: xp.maximum(data, 0),
         grad_fn=lambda grad_out, data: xp.where(data > 0, grad_out, 0),
         name="relu",
+        rules=lambda a: (lambda g, y: where(a.data > 0, g, 0),),
     )
 
 def relu(a: Tensor) -> Tensor:
@@ -3664,6 +3977,9 @@ def _elu_impl(a: Tensor, alpha: float = 1.0) -> Tensor:
             data > 0, 1, alpha * xp.exp(xp.minimum(data, 0))
         ),
         name="elu",
+        # An array alpha may broadcast the input, so its gradient sums the added axes.
+        rules=lambda a: (lambda g, y: _sum_to(
+            g * where(a.data > 0, 1, exp(where(a.data > 0, 0, a)) * alpha), a.shape),),
         promote_integral=True,
     )
 
@@ -3720,7 +4036,7 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
         grad_input = grad_out * (z / denominator**2)
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(lambda g, y: g * y * sigmoid(-a),))
     return _apply_activation_hooks(out, a)
 
 def sigmoid(a: Tensor) -> Tensor:
@@ -3762,7 +4078,9 @@ def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
         grad_input = out_data * (grad_out - xp.sum(grad_out * out_data, axis=axis, keepdims=True))
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(
+        lambda g, y: y * (g - sum(g * y, axis=axis, keepdims=True)),
+    ))
     return _apply_activation_hooks(out, a)
 
 def softmax(a: Tensor, axis=-1) -> Tensor:
@@ -3816,7 +4134,17 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
             grad_input = grad_input - ties * (peak_grad / _count_ties(ties, axis, peak_grad.dtype))
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    def rule(g, y):
+        result = g - exp(y) * sum(g, axis=axis, keepdims=True)
+        if epsilon:
+            # The maximum has a constant local mask, but its contribution
+            # depends on both y and g when the probabilities sum to less than one.
+            ties = values == peak
+            shared = sum(result, axis=axis, keepdims=True) / _count_ties(ties, axis, result.dtype)
+            result = result - shared * ties
+        return result
+
+    _record_backward(out, _backward, a, rules=(rule,))
     return _apply_activation_hooks(out, a)
 
 def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
@@ -3862,7 +4190,7 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
         grad_input = xp.exp(-xp.logaddexp(0, a.data)) * grad_out
         a._accumulate_grad(grad_input)
 
-    _record_backward(out, _backward, a)
+    _record_backward(out, _backward, a, rules=(lambda g, y: g * sigmoid(-a),))
     return _apply_activation_hooks(out, a)
 
 def log_sigmoid(a: Tensor) -> Tensor:
@@ -3968,6 +4296,8 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor, ignore_index=None, label_s
         uniform = values.mean(axis=1, keepdims=True)
         data = (1 - label_smoothing) * data - label_smoothing * uniform
     if ignore_index is None:
+        # No mask or explicit denominator is needed by the unmasked backward.
+        kept = count = None
         loss = data.mean()
     else:
         # float16 cannot count above 65504, so sum and count in the master dtype under AMP.
@@ -3993,13 +4323,19 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor, ignore_index=None, label_s
         if label_smoothing:
             grad -= label_smoothing / class_count * grad_out
         if ignore_index is None:
-            grad = grad / classes.size
+            grad = _divide_mean_grad(grad, classes.size)
         else:
             # The maximum avoids 0 / 0, so the gradient is 0 if every position is ignored.
             grad = grad * kept / xp.maximum(count, 1)
         log_probs._accumulate_grad(grad)
 
-    _record_backward(out, _backward, log_probs)
+    def rule(g, y):
+        # NLL is linear in log probabilities. A unit seed gives the constant
+        # weights, including smoothing, ignored positions and the reduction.
+        (_, weights), = y._parent_grads(xp.ones_like(y.data))
+        return g * weights
+
+    _record_backward(out, _backward, log_probs, rules=(rule,))
     return _apply_activation_hooks(out, log_probs, target)
 
 def nll_loss(log_probs: Tensor, target: Tensor, ignore_index: int | None = None) -> Tensor:
@@ -4021,6 +4357,8 @@ def nll_loss(log_probs: Tensor, target: Tensor, ignore_index: int | None = None)
     Returns:
         Tensor: Scalar tensor representing the mean negative log-likelihood loss. If every
         position is ignored, the loss is NaN and the gradient is 0, as in PyTorch.
+        Otherwise each selected entry receives -1/|m| of the upstream gradient.
+        For float16 the divisor is evaluated in the master dtype.
 
     Raises:
         TypeError: If `ignore_index` is not an integer.
@@ -4319,6 +4657,30 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
         ratio = xp.where(q == 0, 1, data / xp.where(q == 0, 1, q))
         return grad_out * q ** gamma * (1 + gamma * ratio * xp.exp(-data))
 
+    def rule(g, y):
+        # Compute q accurately even for tiny losses. Its derivative exp(-bce)
+        # stays connected to the logits through the original BCE tensor.
+        q = _unary_op(
+            bce, lambda x: -xp.expm1(-x), lambda grad, x: grad * xp.exp(-x),
+            "focal_factor", rules=lambda x: (lambda grad, out: grad * exp(-x),),
+        )
+        # The derivative of bce/q divides by q**2, which underflows long before q.
+        # For small bce use bce/q = 1 + bce/2 + bce**2/12 - bce**4/720 + ... instead.
+        # Below 0.01 the first omitted term, bce**6/30240, is less than 1e-16.
+        # Constants replace the operands of the unused branch, whose gradient could
+        # otherwise be 0 * inf.
+        small = bce.data < 0.01
+        ratio = where(small, 1, bce) / where(small, 1, q)
+        b = where(small, bce, 0)
+        b2 = b * b
+        ratio = where(small, 1 + b / 2 + b2 / 12 - b2 * b2 / 720, ratio)
+        # For gamma < 1 the derivative of q**gamma is infinite at q = 0. There the
+        # power is a constant, as d(bce)/d(logit) has underflowed to zero as well.
+        zero = q.data == 0
+        power = where(zero, q.data ** gamma, where(zero, 1, q) ** gamma)
+        # An array gamma may broadcast the loss, so its gradient sums the added axes.
+        return _sum_to(g * power * (1 + ratio * gamma * exp(-bce)), bce.shape)
+
     with _suppress_activation_hooks():
         bce = _binary_cross_entropy_logits_elements(a, target)
         modulated = _unary_op(
@@ -4326,6 +4688,7 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
             op=modulate,
             grad_fn=grad_modulate,
             name="focal_modulation",
+            rules=(rule,),
         )
         out = mean(alpha * modulated)
     out.grad_fn = "focal_loss"
@@ -4594,20 +4957,25 @@ def avg_pool2d(a: Tensor, pool_size: int, strides: int, padding: int) -> Tensor:
     """
     return dispatch_amp("avg_pool2d", _avg_pool2d_impl, a, pool_size, strides, padding)
 
-def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
-    from lunarlearn.core.tensor.utils import _linear_resize, upsample
+def _upsample_impl(a: Tensor, scale_factor=None, mode="bilinear", align_corners=True, size=None) -> Tensor:
+    from lunarlearn.core.tensor.utils import _linear_resize, _nearest_indices, upsample
     a = ensure_tensor(a)
     if a.ndim != 4:
         raise ValueError(f"upsample expects shape (B, C, H, W), got {a.shape}")
 
     B, C, H, W = a.shape
-    data = upsample(a.data, scale_factor, mode, align_corners)
+    if scale_factor is None and size is None:
+        scale_factor = 2
+    data = upsample(a.data, scale_factor, mode, align_corners, size)
+    # Capture the actual dimensions so later changes to a size list cannot affect backward.
+    height, width = data.shape[2:]
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
     out.grad_fn = "upsample"
 
     out._upsample_config = {
         "scale_factor": scale_factor,
+        "size": (height, width),
         "mode": mode,
         "align_corners": align_corners,
         "in_shape": a.shape
@@ -4617,37 +4985,59 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
         if grad_out is None or not a.requires_grad:
             return
 
-        if mode == "nearest":
+        if mode == "nearest" and scale_factor is None:
+            xp = _array_module(a)
+            rows, cols = _nearest_indices(xp, (H, W), (height, width))
+            # Several output pixels can map to the same input pixel.
+            grad = xp.zeros(a.shape, dtype=_scatter_sum_dtype(grad_out.dtype))
+            xp.add.at(grad, (..., rows, cols), grad_out)
+            grad = grad.astype(grad_out.dtype, copy=False)
+        elif mode == "nearest":
             # Sum both repetition axes before either one disappears.
             grad = grad_out.reshape(B, C, H, scale_factor, W, scale_factor).sum(axis=(3, 5))
         else:
             # Transpose the two interpolation steps in reverse order.
-            grad = _linear_resize(grad_out, 3, W, scale_factor, align_corners, backward=True)
-            grad = _linear_resize(grad, 2, H, scale_factor, align_corners, backward=True)
+            grad = _linear_resize(grad_out, 3, W, scale_factor, align_corners, length=width, backward=True)
+            grad = _linear_resize(grad, 2, H, scale_factor, align_corners, length=height, backward=True)
         a._accumulate_grad(grad)
 
-    _record_backward(out, _backward, a)
+    def forward(v):
+        output_size = (height, width) if scale_factor is None else None
+        return upsample(v, scale_factor, mode, align_corners, output_size)
+
+    _record_backward(out, _backward, a, rules=(lambda g, y: _linear_rule(g, y, forward),))
     return _apply_activation_hooks(out, a)
 
-def upsample(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
-    """Upsample a batch of images along height and width.
+def upsample(a: Tensor, scale_factor: int | None = None, mode: str = "bilinear",
+             align_corners: bool = True, size: tuple[int, int] | None = None) -> Tensor:
+    """Resize a batch of images along height and width.
+
+    On each axis of length n resized to m, nearest computes floor(i * n / m)
+    exactly. PyTorch's F.interpolate uses a float32 scale in nearest mode
+    and can select a neighboring pixel. For example, resizing 14 to 46
+    maps output index 23 to input index 7 here and 6 in PyTorch.
+    Its backward sums all gradients mapped to the same input. Bilinear
+    interpolation distributes gradients with the same weights as in forward.
 
     Args:
         a (Tensor): Input of shape (N, C, H, W).
-        scale_factor (int): Positive integer multiplier, default 2. True is not accepted as 1.
-        mode (str): 'nearest' repeats pixels. 'bilinear' (default) interpolates
+        scale_factor (int, optional): Positive integer multiplier, default 2 if size is omitted.
+        mode (str): 'nearest' selects pixels. 'bilinear' (default) interpolates
             linearly along each spatial axis.
         align_corners (bool): In bilinear mode, map output index i to
-            i * (input_size - 1) / (output_size - 1) when True (default).
-            Otherwise use (i + 0.5) / scale_factor - 0.5 with edge replication.
+            i * (n - 1) / (m - 1) when True (default), or zero if m = 1.
+            Otherwise use (i + 0.5) * n / m - 0.5 with edge replication.
+        size (pair of int, optional): Positive output height and width.
 
     Returns:
-        Tensor: Shape (N, C, H * scale_factor, W * scale_factor).
+        Tensor: Shape (N, C, *size) or (N, C, H * scale_factor, W * scale_factor).
 
     Raises:
-        ValueError: If the input rank, mode or scale factor is invalid.
+        ValueError: For invalid rank, mode, scale or size, or if both scale and
+            size are given. Booleans are not valid dimensions or multipliers.
     """
-    return dispatch_amp("upsample", _upsample_impl, a, scale_factor=scale_factor, mode=mode, align_corners=align_corners)
+    return dispatch_amp("upsample", _upsample_impl, a, scale_factor=scale_factor,
+                        mode=mode, align_corners=align_corners, size=size)
 
 def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
     probs = ensure_tensor(probs)

@@ -1,3 +1,4 @@
+import weakref
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import cache, partialmethod
@@ -5,8 +6,9 @@ from functools import cache, partialmethod
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
-from .parameter import Parameter
+from lunarlearn.core.backend import kernels
+from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs, _gradient_root
+from .parameter import Parameter, _compute_transform, _transform_compute
 
 
 def ensure_tensor(obj, dtype=None, like=None, device=None):
@@ -292,22 +294,22 @@ def _replay_rng(recorded):
         np.random.set_state(current_state)
 
 def _backend_settings():
-    """Capture the device and precision fields managed by _BackendScope."""
+    """Capture the device, precision and kernel choice for recomputation."""
     return (
         backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
-        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION, backend.CUSTOM_KERNELS,
     )
 
 def _set_backend_settings(settings):
     """Restore the fields directly so switching scopes cannot consume a pending seed."""
     (
         backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
-        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION, backend.CUSTOM_KERNELS,
     ) = settings
 
 @contextmanager
 def _replay_backend(settings):
-    """Use the forward device and precision only while recomputing the segment."""
+    """Restore forward settings only while recomputing the segment."""
     previous = _backend_settings()
     try:
         _set_backend_settings(settings)
@@ -340,20 +342,136 @@ def _replay_autocast(enabled, compute_dtype):
         state.depth -= 1
         state.enabled, state.compute_dtype = previous
 
-def _checkpoint_forward(scope, fn, args, kwargs):
-    """Run fn in the given scope and find the differentiable tensors it reads from the outer graph."""
+def _checkpoint_forward(scope, fn, args, kwargs, penalty_layers):
+    """Collect scalar penalties in call order, including those of nested segments."""
+    scope.penalty_layers = penalty_layers
+    scope.penalties = []
+    scope.nested_inputs = []
     token = _checkpoint_scope.set(scope)
     try:
         out = fn(*args, **kwargs)
     finally:
         _checkpoint_scope.reset(token)
+        # Each temporary tensor points to its scope. Leave no reverse references.
+        penalties, nested_inputs = scope.penalties, scope.nested_inputs
+        del scope.penalties, scope.penalty_layers, scope.nested_inputs
 
-    if not isinstance(out, Tensor) or out.dtype.kind not in "fc":
-        return out, ()
+    inputs = _external_inputs(out, scope) if isinstance(out, Tensor) and out.dtype.kind in "fc" else ()
+    if not penalties:
+        return out, inputs, penalties, ()
+    # A penalty may be the only path to a weight or even an entire branch.
+    dependencies = [inputs, *(_external_inputs(p, scope) for _, p in penalties)]
+    inputs = tuple(dict.fromkeys(t for group in (*dependencies, nested_inputs) for t in group))
+    return out, inputs, penalties, dependencies
 
-    # Positional arguments, keyword arguments and captured parameters can all be
-    # dependencies of the same checkpoint.
-    return out, _external_inputs(out, scope)
+
+@dataclass(eq=False)
+class _Replay:
+    """Recomputed outputs shared by the live derivatives of one segment."""
+
+    outputs: tuple
+
+    def seeds(self, grad):
+        if len(self.outputs) == 1:
+            return [(self.outputs[0], grad)]
+        return [(self.outputs[i], g) for i, g in grad]
+
+
+class _CheckpointSegment(Tensor):
+    """Expose a live replay to the outer pass so each hook sees the full sum."""
+
+    def _live_replay(self):
+        return self._replay_ref() if self._replay_ref else None
+
+    @property
+    def _prev(self):
+        # With a live derivative, a path through y and a path through dy/dx
+        # must reach the very same intermediates in one topological order.
+        replay = self._live_replay()
+        return replay.outputs if replay is not None else self._boundary
+
+    @_prev.setter
+    def _prev(self, parents):
+        self._boundary = parents
+        self._replay_ref = None
+
+    def _parent_grads(self, grad, needed=None):
+        replay = self._live_replay()
+        return replay.seeds(grad) if replay is not None else self._backward(grad, needed)
+
+    def _parent_grad_tensors(self, grad, needed, replays):
+        replay = self._live_replay()
+        if replay is None:
+            contributions, replay = self._backward(grad, needed, replays)
+            self._replay_ref = weakref.ref(replay)
+        else:
+            contributions = replay.seeds(grad)
+        replays.setdefault(self, set()).add(replay)
+        return contributions
+
+
+class _CheckpointOutput(Tensor):
+    """One result of a segment with several outputs (the return value and penalties)."""
+
+    def __init__(self, value, segment, index, dependencies):
+        super().__init__(value.data, dtype=value.dtype, device=value.device, requires_grad=True)
+        self.is_leaf = False
+        self.grad_fn = "checkpoint"
+        self._prev = (segment,)
+        self._index = index
+        self._dependencies = dependencies
+
+    def _gradient_inputs(self):
+        segment, = self._prev
+        replay = segment._live_replay()
+        return (replay.outputs[self._index],) if replay is not None else self._dependencies
+
+    def _unlink(self):
+        self._dependencies = ()
+        super()._unlink()
+
+    def _parent_grads(self, grad, needed=None):
+        # Tensor._backpropagate combines contributions with + before visiting the
+        # shared segment. Concatenate lists of (output index, gradient) here:
+        # shapes and dtypes may differ, and unused outputs contribute nothing.
+        # This keeps the gradients local to one backward, even with retain_graph.
+        return [(self._prev[0], [(self._index, grad)])]
+
+    def _parent_grad_tensors(self, grad, needed, replays):
+        # The engine skips a parent that is not needed, so it can ignore the filter here.
+        return self._parent_grads(grad)
+
+
+def _checkpoint_gradients(outputs, gradients, boundary, **options):
+    """Seed one reverse pass with dL/dy and each dL/dp, including any loss scaling."""
+    # A single root lets autograd add all paths before a shared activation's
+    # hook runs. This is the VJP of (y, p1, ..., pn) without packing the arrays.
+    create_graph = options.get("create_graph", False)
+    root = _gradient_root(outputs, gradients, create_graph)
+    return root._backpropagate(root if create_graph else root.data, stop_at=boundary, **options)
+
+
+def _result_has_inputs(result, scope):
+    """Look for differentiable dependencies even in shared or cyclic containers."""
+    pending = [result]
+    seen = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, Tensor):
+            if _external_inputs(value, scope):
+                return True
+        elif isinstance(value, (tuple, list, dict)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
+    return False
+
+
+def _check_constant_result(out, scope, args, kwargs, has_penalties):
+    """A non-Tensor cannot carry the backward node for the segment or its penalties."""
+    if (has_penalties or any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values()))
+            or _result_has_inputs(out, scope)):
+        raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
+
 
 def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     """
@@ -374,8 +492,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     The gradient is correct only if recomputation repeats the forward pass. For y = x * r
     with a random r, dy/dx = r, so a new draw would give the derivative of another function.
-    Recomputation uses the device, precision and `autocast` settings of the forward pass,
-    wherever `backward()` is called. Draws from `np.random` are repeated
+    Recomputation uses the device, precision, kernel, `autocast` and weight quantization settings
+    of the forward pass, wherever `backward()` is called. Draws from `np.random` are repeated
     from a saved state. Draws from `cupy.random` are copied to host memory, e.g. 8 bytes per
     element of a dropout mask. Recording starts when LunarLearn first uses the GPU, including
     through a captured tensor, transfer or device scope. If CuPy is already seeded, recording
@@ -387,11 +505,22 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     leaves may then already hold gradients of the interrupted pass. Clear them before another
     `backward()`.
 
-    Activity penalties (`activity_regularizer`) of layers inside `fn` are not supported until
-    F8 (D-008, D-136). The forward pass builds no graph for them, and recomputation comes after
-    the loss. Such a layer raises NotImplementedError in training mode, and recomputation
-    adds no penalty. A penalty on the output of the whole segment, e.g. on a `CheckpointBlock`,
-    works.
+    In training, layers inside `fn` queue their activity penalties once. Include them
+    in the loss via `Module.pop_activity_penalties()` as usual. Backward recomputes
+    the scalars and propagates the sum of the output and penalty contributions in
+    one pass. A real number returned by an activity hook is a constant penalty.
+    Keep the regularizers and layer modes unchanged until backward.
+
+    A gradient with create_graph=True can be differentiated through the segment, e.g. for
+    a gradient penalty. Its rules read the recomputed intermediates, so these stay in memory
+    until the backward pass of that gradient or until it is dropped. Such a pass therefore
+    saves no memory over an ordinary call and still pays for the second forward.
+    Live derivatives share this replay. A later pass adds contributions through
+    the output and through its derivatives before running each gradient hook.
+    Replay rebuilds every path tracked in the original forward, even if an input
+    has since been frozen. This can retain extra intermediates during replay.
+    Each backward pass uses the current input flags to decide which gradients to compute.
+    Compute gradients with create_graph=True outside checkpoint, never inside `fn`.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
@@ -403,72 +532,140 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     Returns:
         Tensor: Result with the same shape and dtype as the function output. Bool and
-            integer results are detached.
+            integer results are detached. Other constant results pass through unchanged.
 
     Raises:
-        TypeError: If the function returns a non-Tensor during differentiation.
-        RuntimeError: During backward, if recomputation uses different differentiable inputs,
-            changes the output shape, finds a complex intermediate or makes different draws
-            from CuPy's generator.
-        NotImplementedError: In the forward pass, from a layer with an `activity_regularizer`
-            in training mode inside `fn`.
+        TypeError: If the result is not a single Tensor and an argument requires
+            gradients, a returned tensor (including in nested tuples, lists or
+            dictionaries) depends on external differentiable tensors, or the
+            segment collected activity penalties. Explicit no_grad() bypasses this check.
+            Also raised if an activity penalty is neither a Tensor nor a real number.
+        RuntimeError: If `fn` computes a gradient with create_graph=True.
+            Also during backward, if recomputation uses different differentiable inputs,
+            changes the output shape or activity penalties, finds a complex intermediate
+            or makes different draws from CuPy's generator.
     """
     outer = _checkpoint_scope.get()
-    if not backend.is_grad_enabled() or (outer is not None and not outer.recomputing):
+    if outer is not None and not outer.recomputing:
         # The forward pass of an outer checkpoint collects the inputs of this segment itself,
         # even under enabled_grad(), where its earlier results have inputs but no graph.
+        start = len(outer.penalties)
+        input_start = len(outer.nested_inputs)
+        out = fn(*args, **kwargs)
+        if not isinstance(out, Tensor):
+            if backend.is_grad_enabled() or backend._CHECKPOINT_NO_GRAD:
+                # The caller may catch TypeError and continue the outer segment.
+                has_penalties = len(outer.penalties) > start
+                if has_penalties:
+                    del outer.penalties[start:]
+                    del outer.nested_inputs[input_start:]
+                _check_constant_result(out, outer, args, kwargs, has_penalties)
+            return out
+        if (len(outer.penalties) > start and out.dtype.kind in "fc"
+                and any(_external_inputs(p, outer) for _, p in outer.penalties[start:])):
+            # On replay the inner output and its penalties share one node. Even
+            # if the caller discards the output, a penalty reaches all its parents.
+            outer.nested_inputs.extend(_external_inputs(out, outer))
+        return out
+    if not backend.is_grad_enabled():
         return fn(*args, **kwargs)
 
-    # Import here because amp imports Tensor
+    # Import here because amp imports Tensor and ops imports this module
     from lunarlearn.amp import amp
+    from .ops import _suppress_activation_hooks
 
     autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
+    compute_transform = _compute_transform.get()
     settings = _backend_settings()
     recording = _record_rng() if preserve_rng_state else nullcontext()
+    # During outer replay, an inner checkpoint sees only the remaining calls.
+    # Its scalar outputs join the outer replay graph, never the public queue.
+    expected = None if outer is None else outer.penalty_layers[len(outer.penalties):]
+    forward_scope = _CheckpointScope(recomputing=False)
     with backend._grad_mode(False, by_checkpoint=True), recording as recorded_rng:
-        out, inputs = _checkpoint_forward(_CheckpointScope(recomputing=False), fn, args, kwargs)
+        out, inputs, penalties, dependencies = _checkpoint_forward(
+            forward_scope, fn, args, kwargs, expected
+        )
 
     if not isinstance(out, Tensor):
-        if any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values())):
-            raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
+        _check_constant_result(out, forward_scope, args, kwargs, bool(penalties))
         return out
 
-    if not inputs:
-        return out.detach()
+    penalty_layers = tuple(layer for layer, _ in penalties)
+    if penalties:
+        segment = _CheckpointSegment(0.0, device=out.device, requires_grad=bool(inputs))
+        for i, (layer, value) in enumerate(penalties, start=1):
+            penalty = _CheckpointOutput(value, segment, i, dependencies[i]) if dependencies[i] else value.detach()
+            if outer is None:
+                layer._activity_penalties.append(penalty)
+            else:
+                outer.penalties.append((layer, penalty))
+        out_cp = _CheckpointOutput(out, segment, 0, dependencies[0]) if dependencies[0] else out.detach()
+    else:
+        if not inputs:
+            return out.detach()
+        out_cp = segment = _CheckpointSegment(out.data, dtype=out.dtype, device=out.device)
+        segment._inherit_grad(*inputs)
 
-    out_cp = Tensor(out.data, dtype=out.dtype, device=out.device)
-    out_cp._inherit_grad(*inputs)
-    out_cp.is_leaf = False
-    out_cp.grad_fn = "checkpoint"
+    segment.is_leaf = False
+    segment.grad_fn = "checkpoint"
     output_shape = out_cp.shape
 
-    def _backward(grad_out):
+    def _replay(grad_out, needed=None, replays=None):
+        create_graph = replays is not None
         scope = _CheckpointScope(recomputing=True)
+        keep_graph = False
         try:
             with backend.enabled_grad():
-                with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
-                    re_out, re_inputs = _checkpoint_forward(scope, fn, args, kwargs)
-                if not isinstance(re_out, Tensor):
-                    raise TypeError("Recomputed output must be a Tensor.")
-                if re_out.shape != output_shape:
-                    raise RuntimeError(
-                        f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
-                    )
-                boundary = {t for t in inputs if t.requires_grad}
-                if set(re_inputs) != boundary:
-                    raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
-                if re_out.requires_grad:
-                    contributions = re_out._backpropagate(grad_out, stop_at=boundary)
-                    for parent, contribution in contributions.items():
-                        parent._accumulate_grad(contribution)
+                # A differentiable pass suppresses hooks and AMP casts in its rules,
+                # but the repeated forward needs both, like the original one.
+                frozen = [t for t in inputs if not t.requires_grad]
+                boundary = set(inputs)
+                try:
+                    # Preserve paths such as w -> w² in d(x²w²)/dx, even when w
+                    # is frozen now and only unfrozen for a later derivative.
+                    for t in frozen:
+                        t.requires_grad = True
+                    with (_replay_backend(settings), _replay_rng(recorded_rng),
+                          _replay_autocast(*autocast_settings), _transform_compute(compute_transform),
+                          _suppress_activation_hooks(False)):
+                        re_out, re_inputs, replay, _ = _checkpoint_forward(scope, fn, args, kwargs, penalty_layers)
+                    if not isinstance(re_out, Tensor):
+                        raise TypeError("Recomputed output must be a Tensor.")
+                    if re_out.shape != output_shape:
+                        raise RuntimeError(
+                            f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
+                        )
+                    if tuple(layer for layer, _ in replay) != penalty_layers:
+                        raise RuntimeError("Checkpoint recomputation changed the activity penalties.")
+                    if set(re_inputs) != boundary:
+                        raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+                finally:
+                    for t in frozen:
+                        t.requires_grad = False
+                options = {"create_graph": create_graph, "replays": replays}
+                if needed is not None:
+                    # Follow only the paths to the requested inputs. An operation without
+                    # a differentiable rule outside these paths is then no error.
+                    options.update(inputs=boundary & needed, allow_unused=True)
+                outputs = (re_out, *(value for _, value in replay))
+                if penalty_layers:
+                    contributions = _checkpoint_gradients(outputs, grad_out, boundary, **options)
+                elif re_out.requires_grad:
+                    contributions = re_out._backpropagate(grad_out, stop_at=boundary, **options)
+                else:
+                    contributions = {}
+                keep_graph = create_graph
+                if create_graph:
+                    return contributions.items(), _Replay(outputs)
+                return contributions.items()
         finally:
-            # Another pass recomputes the segment, so this graph is never reused, also if fn
-            # raised halfway. The outer backward() releases only its own graph, which ends
-            # at the boundary.
-            scope.release_graph()
+            # Ordinary and failed passes release even side results retained by fn.
+            if not keep_graph:
+                scope.release_graph()
 
-    out_cp._backward = _backward
-    out_cp._prev = inputs
+    segment._backward = _replay
+    segment._prev = inputs
     return out_cp
 
 
@@ -965,6 +1162,13 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
     H_out = (H - (dH * (kH - 1) + 1)) // sH + 1
     W_out = (W - (dW * (kW - 1) + 1)) // sW + 1
+
+    dims = (m, C, H, W, kH, kW, H_out, W_out, sH, sW, dH, dW)
+    if (kH * kW > 1 and kernels._window_usable(cols, dims)
+            and cols.shape == (C * kH * kW, H_out * W_out * m)):
+        total = xp.empty((C, H, W, m), dtype=_scatter_sum_dtype(cols.dtype))
+        kernels._col2im_kernel()(cols, *dims, total)
+        return total.transpose(3, 0, 1, 2).astype(cols.dtype, order="C")
 
     # Windows overlap, so one pixel can collect values from many columns. But for a fixed
     # kernel offset (ki, kj), different windows write to different pixels, because
@@ -1522,16 +1726,19 @@ def im2col_transpose_grad_from_dout_2d(dout, input_shape, kernel_size, s, output
     return _im2col_transpose_grad(dout, input_shape, kernel_size, s, padding, dilation, groups=1)
 
 
-def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
-    """Apply one axis of bilinear interpolation or its transpose."""
+def _linear_resize(x, axis, size, scale, align_corners, *, length=None, backward=False):
+    """Interpolate one axis from size to length, or apply the transpose in backward."""
     xp = backend.get_array_module(x)
-    length = size * scale
+    if length is None:
+        length = size * scale
     positions = xp.arange(length, dtype=xp.float64)
     if align_corners:
+        # A single output samples the first input pixel (position zero).
         positions *= (size - 1) / max(length - 1, 1)
     else:
-        # Half-pixel centers extend the edge pixels beyond the image.
-        positions = xp.clip((positions + 0.5) / scale - 0.5, 0, size - 1)
+        # Keep division by the integer scale bitwise identical to the original path.
+        centers = (positions + 0.5) / scale if scale is not None else (positions + 0.5) * size / length
+        positions = xp.clip(centers - 0.5, 0, size - 1)
     left = positions.astype(xp.int64)
     right = xp.minimum(left + 1, size - 1)
     weight = (positions - left).astype(xp.result_type(x.dtype, xp.float32))
@@ -1548,31 +1755,55 @@ def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
     return xp.moveaxis(result, -1, axis)
 
 
-def upsample(x, scale_factor, mode, align_corners):
-    """Enlarge the two spatial axes of a channels-first array.
+def _nearest_indices(xp, source, size):
+    """Broadcast two index vectors to a grid with source index floor(i * n / m)."""
+    rows = xp.arange(size[0]) * source[0] // size[0]
+    cols = xp.arange(size[1]) * source[1] // size[1]
+    return rows[:, None], cols
+
+
+def upsample(x, scale_factor=None, mode="bilinear", align_corners=True, size=None):
+    """Resize the two spatial axes of a channels-first array.
 
     Args:
         x (ndarray): Input of shape (N, C, H, W).
-        scale_factor (int): Positive integer multiplier for both axes.
-        mode (str): 'nearest' or 'bilinear'.
-        align_corners (bool): Match corner pixel centers in bilinear mode.
+        scale_factor (int, optional): Positive integer multiplier for both axes.
+            Defaults to 2 when size is omitted.
+        mode (str): 'nearest' or 'bilinear' (default).
+        align_corners (bool): Match corner pixel centers in bilinear mode (default True).
+        size (pair of int, optional): Positive output height and width instead of a scale.
 
     Returns:
-        ndarray: Shape (N, C, H * scale_factor, W * scale_factor).
+        ndarray: Shape (N, C, *size) or (N, C, H * scale_factor, W * scale_factor).
 
     Raises:
-        ValueError: If the mode or scale factor is invalid.
+        ValueError: For invalid mode, scale or size, or when both size and scale are given.
     """
     xp = backend.get_array_module(x)
-    # True is an int in Python, but as a scale it is more likely a misplaced align_corners.
-    if isinstance(scale_factor, bool) or not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
+    height = width = None
+    if size is not None:
+        if scale_factor is not None:
+            raise ValueError("Specify either size or scale_factor, not both.")
+        if not isinstance(size, (tuple, list)) or len(size) != 2 or any(
+            isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1 for n in size
+        ):
+            raise ValueError(f"size must contain two positive integers, got {size!r}")
+        if min(x.shape[2:]) < 1:
+            raise ValueError(f"Cannot resize empty spatial axes, got shape {x.shape}")
+        height, width = map(int, size)
+    elif scale_factor is None:
+        scale_factor = 2
+    elif isinstance(scale_factor, bool) or not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
         raise ValueError(f"scale_factor must be a positive integer, got {scale_factor!r}")
     if mode == "nearest":
+        if size is not None:
+            rows, cols = _nearest_indices(xp, x.shape[2:], (height, width))
+            return x[..., rows, cols]
         data = xp.repeat(x, scale_factor, axis=2)
         return xp.repeat(data, scale_factor, axis=3)
     if mode == "bilinear":
-        data = _linear_resize(x, 2, x.shape[2], scale_factor, align_corners)
-        return _linear_resize(data, 3, x.shape[3], scale_factor, align_corners)
+        data = _linear_resize(x, 2, x.shape[2], scale_factor, align_corners, length=height)
+        return _linear_resize(data, 3, x.shape[3], scale_factor, align_corners, length=width)
     raise ValueError(f"mode must be 'bilinear' or 'nearest', got {mode!r}")
 
 class RecurrentDropout:

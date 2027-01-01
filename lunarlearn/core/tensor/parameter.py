@@ -1,8 +1,33 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 
-from .tensor import Tensor, _check_state_shape
+from .tensor import Tensor, _check_state_array, _check_state_shape, _copy_state_grad
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
+
+
+# Function applied to every compute copy, or None. Quantization sets it, so core does not import
+# quantization. checkpoint records it, because backward may run after the scope has ended.
+_compute_transform = ContextVar("compute_transform", default=None)
+
+
+@contextmanager
+def _transform_compute(transform):
+    """Apply `transform` to the results of Parameter.to_compute() inside this scope.
+
+    Only the innermost scope counts. The setting is local to the current thread or task.
+
+    Args:
+        transform (callable or None): Map a compute Tensor to a Tensor of the same shape
+            and dtype. None leaves the copies unchanged, even inside another scope.
+    """
+    token = _compute_transform.set(transform)
+    try:
+        yield
+    finally:
+        _compute_transform.reset(token)
 
 
 def _check_real(data):
@@ -31,8 +56,10 @@ class Parameter(Stateful):
       precision alone leaves the copy in the master dtype.
     - Casts grads back to the master dtype during backward
 
-    Gradient tracking belongs to the master tensor. Set `frozen` to skip
-    optimizer updates without changing how autograd tracks the weights.
+    Set `frozen` to skip optimizer updates and detach the master weight
+    in subsequent calls to `to_compute()`. This preserves `requires_grad`
+    and any existing gradient on the master. Direct operations on the
+    master still follow its own gradient flag.
 
     Args:
         data (array-like or Tensor): Initial weights of any shape.
@@ -49,6 +76,7 @@ class Parameter(Stateful):
         if getattr(self.master, "_checkpoint_scope", None) is not None:
             # A lazily initialized master survives the checkpoint's no-grad forward.
             self.master._checkpoint_scope = None
+        self.frozen = False
         self.compute = self._compute_copy()
         self._share_activation_hooks()
 
@@ -63,8 +91,6 @@ class Parameter(Stateful):
         self.base_lr = None
         self.optimizer = None
         self.scheduler = None
-
-        self.frozen = False
 
         self._state_fields = [
             "requires_grad",
@@ -107,14 +133,14 @@ class Parameter(Stateful):
     def _validate_state_dict(self, state, path):
         for field in ("master_data", "master_grad"):
             if field in state and not (field == "master_grad" and state[field] is None):
-                _check_state_shape(state[field], self.shape, f"{path}.{field}")
-                _check_real(state[field])
+                _check_state_array(state[field], self.master, f"{path}.{field}")
 
     def load_state_dict(self, state):
         """Restore master weights, gradients and settings from a dict on either device.
 
         Weights and non-None gradients must be real and match the master shape
-        exactly. Invalid values raise ValueError before either array is changed.
+        exactly. Both are copied in the master dtype using NumPy's same_kind
+        rule. Invalid values raise ValueError before either array is changed.
 
         Args:
             state (dict): Any subset of state_dict(), with complete snapshots
@@ -170,8 +196,8 @@ class Parameter(Stateful):
 
         # restore grad, where a saved None clears the gradient from before loading
         if "master_grad" in state:
-            grad = state["master_grad"]
-            self.master.grad = None if grad is None else backend.to_device(grad, self.master.device).copy()
+            self.master.grad = _copy_state_grad(state["master_grad"], self.master)
+            self.master.grad_tensor = None
 
         # load submodules if present and initialized
         if "normalization" in state and self.normalization is not None:
@@ -214,6 +240,11 @@ class Parameter(Stateful):
         self.master.grad = value
 
     @property
+    def grad_tensor(self):
+        """Differentiable gradient of the master weight, or None after zero_grad()."""
+        return self.master.grad_tensor
+
+    @property
     def shape(self):
         return self.master.shape
     
@@ -247,13 +278,17 @@ class Parameter(Stateful):
         return params
 
     def _compute_copy(self):
-        """Use the same precision at construction and on every forward pass."""
+        """Copy the weight once, using the current precision and freeze flag."""
         from lunarlearn.amp import amp
 
         if amp.STATE.enabled:
             dtype = amp.STATE.compute_dtype
-            return self.master.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
-        return self.master.clone()
+            dtype = backend.C_DTYPE if dtype is None else dtype
+            if self.frozen:
+                # Cast the array directly so checkpointing sees no dependency on the master.
+                return Tensor(self.master.data, dtype=dtype, device=self.master.device)
+            return self.master.astype(dtype, copy=False)
+        return self.master.detach() if self.frozen else self.master.clone()
 
     def to_compute(self):
         """Prepare weights for the current forward pass.
@@ -261,11 +296,15 @@ class Parameter(Stateful):
         Active autocast selects its dtype override or the backend compute dtype.
         Outside active autocast the copy keeps the master dtype, even when mixed
         precision is configured. Normalization runs in master precision before
-        casting. Backward accumulates gradients from all copies into `master.grad`
-        in the master dtype.
+        casting. Backward accumulates gradients from unfrozen copies into
+        `master.grad` in the master dtype. A frozen weight is constant for
+        this forward. Inputs and independently trainable normalization
+        parameters can still receive gradients. Inside an active quantization scope
+        the copy is quantized last, after normalization and casting.
 
         Returns:
-            Tensor: Compute weights with the master's shape, after optional normalization.
+            Tensor: Compute weights with the master's shape, after optional normalization
+                and quantization.
         """
         if self.normalization is None:
             self.compute = self._compute_copy()
@@ -275,11 +314,14 @@ class Parameter(Stateful):
             # Keep norms and power iteration in master precision. Only the
             # resulting weight participates in the layer's low-precision op.
             with amp._suspend_casting():
-                self.compute = self.normalization(self.master.clone())
+                self.compute = self.normalization(self._compute_copy())
             if amp.STATE.enabled:
                 dtype = amp.STATE.compute_dtype
                 self.compute = self.compute.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
 
+        transform = _compute_transform.get()
+        if transform is not None:
+            self.compute = transform(self.compute)
         self._share_activation_hooks()
         return self.compute
 
@@ -288,8 +330,8 @@ class Parameter(Stateful):
         self.compute._activation_hooks = self.master._activation_hooks
 
     def zero_grad(self):
-        """Clear master gradient."""
-        self.master.grad = None
+        """Clear the master gradient and release its derivative graph."""
+        self.master.zero_grad()
 
     def __repr__(self):
         return f"Parameter(master={self.master}, compute={self.compute}, grad={self.master.grad})"

@@ -251,6 +251,19 @@ def _tiny(root):
     return [[1, 0, 2], [2, 0, 1]], [[0, 2, 0], [0, 1, 0]], None
 
 
+# TinyStoriesV2 puts <|endoftext|> on its own line and does not end with it.
+STORIES_TRAIN = "ab\n<|endoftext|>\nba\n"
+STORIES_VALID = "ba\nab\n<|endoftext|>\n"
+
+
+def _stories(root):
+    _write(root, "tiny_stories/TinyStoriesV2-GPT4-train.txt", STORIES_TRAIN)
+    _write(root, "tiny_stories/TinyStoriesV2-GPT4-valid.txt", STORIES_VALID)
+    # Character IDs: 0 ends a story, a = 1, b = 2. IDs 1 2 0 2 1 0 in windows
+    # of 3 with stride 2.
+    return [[1, 2, 0], [0, 2, 1]], [[2, 0, 2], [2, 1, 0]], None
+
+
 def _movies(root):
     _archive(
         root,
@@ -462,6 +475,7 @@ CASES = {
     "stl10": (_stl, "STL-10", {"subset": "all", "include_unlabeled": True}),
     "ag_news": (_ag, "AG News", {"subset": "all"}),
     "tiny_shakespeare": (_tiny, "Shakespeare", {"block_size": 3, "stride": 2}),
+    "tiny_stories": (_stories, "TinyStories", {"block_size": 3, "stride": 2}),
     "oxford_iiit_pet": (_pets, "Pet", {}),
     "voc2007_detection": (_voc, "VOC", {"download": False}),
 }
@@ -532,6 +546,12 @@ DIGESTS = {
         "test.csv": "d52ea96a97a2d943681189a97654912d",
     },
     "tiny_shakespeare": {"input.txt": "6fb458f1232090904fb40fe944165e91"},
+    # F8.14: both files downloaded in full on the pod (2027-01-01). SHA-256 of the
+    # training file equals its LFS oid on Hugging Face.
+    "tiny_stories": {
+        "TinyStoriesV2-GPT4-train.txt": "f14749c06624ab6311c8e50ca80f4043",
+        "TinyStoriesV2-GPT4-valid.txt": "8caebaf671ccbaaafe769409ef7f63c7",
+    },
     "oxford_iiit_pet": {
         "images.tar.gz": "5c4f3ee8e5d25df40f4fd59a7f44e54c",
         "annotations.tar.gz": "95a8c909bbe2e81eed6a22bccdf3f68f",
@@ -545,6 +565,7 @@ DIGESTS = {
 LARGE = [
     ("imdb_reviews", "aclImdb_v1.tar.gz"),
     ("goodbooks_10k", "ratings.csv"),
+    ("tiny_stories", "TinyStoriesV2-GPT4-train.txt"),
     ("cifar10", "cifar-10-python.tar.gz"),
     ("cifar100", "cifar-100-python.tar.gz"),
     ("svhn", "train_32x32.mat"),
@@ -574,6 +595,7 @@ def test_digests(tmp_path, monkeypatch, name):
     calls = {
         "movielens": [{"version": "100k"}, {"version": "1m"}],
         "voc2007_detection": [{"subset": "test"}],
+        "tiny_stories": [dict(options, split="train"), dict(options, split="valid")],
     }.get(name, [options])
     for kwargs in calls:
         datasets.load(name, data_home=tmp_path, **kwargs)
@@ -610,7 +632,7 @@ def _prepare(name, root, monkeypatch, dtype):
             with tarfile.open(path) as archive:
                 archive.extractall(path.parent, filter="data")
     if not isinstance(x[0], str):
-        integer = name in ("movielens", "goodbooks_10k", "tiny_shakespeare")
+        integer = name in ("movielens", "goodbooks_10k", "tiny_shakespeare", "tiny_stories")
         x = np.asarray(x, np.int64 if integer else dtype)
     if name != "voc2007_detection":
         regression = name in (
@@ -850,6 +872,107 @@ def test_text_options(tmp_path, dtype):
         load(data_home=tmp_path, block_size=1)
     with pytest.raises(RuntimeError):
         load(data_home=tmp_path, block_size=6)
+
+
+def test_tiny_stories_text(tmp_path):
+    load = datasets.load_tiny_stories
+    with pytest.raises(FileNotFoundError):
+        load(data_home=tmp_path, download=False)
+    # Separators inside a line and empty stories, with text after the last separator.
+    text = "  One day.\nThe end.\n<|endoftext|>\n\n<|endoftext|>Two<|endoftext|>\nThree\n"
+    _write(tmp_path, "tiny_stories/TinyStoriesV2-GPT4-train.txt", text)
+    _write(tmp_path, "tiny_stories/TinyStoriesV2-GPT4-valid.txt", "Four\n<|endoftext|>")
+    stories = ["One day.\nThe end.", "Two", "Three"]
+    assert load(data_home=tmp_path, return_text=True) == stories
+    assert load(data_home=tmp_path, return_text=True, split="valid") == ["Four"]
+    for k in (1, 2, 3, 10):
+        assert load(data_home=tmp_path, return_text=True, max_stories=k) == stories[:k]
+    for bad in ({"split": "test"}, {"max_stories": 0}, {"block_size": 1}):
+        with pytest.raises(ValueError):
+            load(data_home=tmp_path, **bad)
+    with pytest.raises(RuntimeError):
+        load(data_home=tmp_path, max_stories=1, block_size=40)
+
+
+def test_tiny_stories_max_stories_stops_reading(tmp_path):
+    # Bytes after the requested stories are never decoded, so a 2.2 GB file
+    # is not read in full for a small subset.
+    # The file is decoded as strict UTF-8, so reading the last byte is an error.
+    data = b"ab\n<|endoftext|>\n" + b"x" * (1 << 23) + b"\xff"
+    _write(tmp_path, "tiny_stories/TinyStoriesV2-GPT4-train.txt", data)
+    load = datasets.load_tiny_stories
+    assert load(data_home=tmp_path, return_text=True, max_stories=1) == ["ab"]
+    with pytest.raises(UnicodeDecodeError):
+        load(data_home=tmp_path, return_text=True, max_stories=2)
+
+
+def test_tiny_stories_tokenizer(tmp_path):
+    from lunarlearn.tokenizer import BPETokenizer, get_regex
+
+    _write(tmp_path, "tiny_stories/TinyStoriesV2-GPT4-train.txt", "Tom ran.\n<|endoftext|>\nSue sat.")
+    _write(tmp_path, "tiny_stories/TinyStoriesV2-GPT4-valid.txt", "x")
+    tokenizer = BPETokenizer(vocab_size=270, regex_pattern=get_regex("gpt2"), lowercase=False)
+    tokenizer.train("Tom ran. Sue sat.", mode="heap")
+    # Each story ends with <eos>, so a model learns where a story stops.
+    ids = tokenizer.encode("Tom ran.", add_eos=True) + tokenizer.encode("Sue sat.", add_eos=True)
+    x, y = datasets.load_tiny_stories(
+        data_home=tmp_path, tokenizer=tokenizer, block_size=4, stride=3, dtype=np.int32
+    )
+    starts = range(0, len(ids) - 4, 3)
+    _equal(x, np.array([ids[i:i + 4] for i in starts], np.int32))
+    _equal(y, np.array([ids[i + 1:i + 5] for i in starts], np.int32))
+    assert tokenizer.special_tokens["<eos>"] in x
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["archive", "directory"])
+@pytest.mark.parametrize("name", ["20newsgroups", "imdb_reviews"])
+def test_text_file_order(tmp_path, monkeypatch, name, legacy):
+    news = name == "20newsgroups"
+    root = tmp_path / name
+    cache = root / ("raw" if news else "aclImdb")
+    archive = "20news-bydate.tar.gz" if news else "aclImdb_v1.tar.gz"
+    classes = ("alt", "sci") if news else ("neg", "pos")
+    files = {}
+    for split in ("test", "train"):
+        for topic in reversed(classes):
+            for number in ("2", "10"):
+                folder = f"20news-bydate-{split}" if news else split
+                path = f"{folder}/{topic}/{number}" + ("" if news else ".txt")
+                text = f"{split} {topic} {number}\r\ncafé\r"
+                data = text.encode("latin-1" if news else "utf-8")
+                if legacy:
+                    _write(cache, path, data)
+                files[path if news else "aclImdb/" + path] = b"stale" if legacy else data
+    if not news:
+        files["aclImdb/train/unsup/1.txt"] = b"unlabelled"
+        files["aclImdb/test/neg/notes.csv"] = b"metadata"
+    _archive(root, archive, files)
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda *a: sorted(listdir(*a), reverse=True))
+
+    for subset in (("train", "test") if news else ("train", "test", "all")):
+        splits = ("train", "test") if subset == "all" else (subset,)
+        expected = [
+            f"{split} {topic} {number}\ncafé\n"
+            for split in splits
+            for topic in classes
+            for number in ("10", "2")
+        ]
+        texts, labels = datasets.load(name, data_home=tmp_path, subset=subset)
+        assert texts == expected
+        _equal(labels, np.array([0, 0, 1, 1] * len(splits), np.int64))
+        if news:
+            if legacy:
+                ds = datasets.TwentyNewsgroupsDataset(cache, subset)
+            else:
+                ds = datasets.load_20newsgroups(
+                    data_home=tmp_path, subset=subset, as_dataset=True
+                )
+            assert ds.class_names == list(classes)
+            assert [ds[i] for i in range(len(ds))] == [
+                {"text": text, "label": i // 2} for i, text in enumerate(expected)
+            ]
+    assert cache.exists() == legacy
 
 
 def test_newsgroups_label_order(tmp_path, monkeypatch):

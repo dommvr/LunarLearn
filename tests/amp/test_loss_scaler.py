@@ -507,6 +507,35 @@ def test_amp_frozen_nan_still_unscales_all(lunar, gpu, monkeypatch, freeze_layer
     assert_close_torch(model.head.data, ref)
 
 
+def test_frozen_dense_unscales_only_existing_gradients(lunar, ops_backend, monkeypatch):
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(16)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if ops_backend.get_device() == "cpu":
+        monkeypatch.setattr(amp._AmpState, "available", True)
+    layer = Dense(1)
+    layer.initialize((2,))
+    layer.W.frozen = True
+    layer.W.data.fill(0.5)
+    layer.b.data.fill(0)
+    with amp.autocast():
+        loss = layer(lunar.Tensor([[1., 2.], [3., 4.]])).sum()
+    assert layer.W.compute.dtype == np.float16
+    amp.scale_loss(loss).backward()
+    assert layer.b.grad.item() == 32
+    assert amp.unscale_grads(layer)
+    assert layer.b.grad.item() == 2
+    amp.step_if_ready(SGD(learning_rate=0.25), layer)
+    amp.update_scale()
+    assert layer.b.data.item() == -0.5
+    assert_close_torch(layer.W.data, [[0.5, 0.5]])
+    assert layer.W.grad is None
+
+
 # K-646: one check covers all gradients together, before any of them is unscaled.
 @pytest.mark.parametrize("position", range(4))
 @pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan])

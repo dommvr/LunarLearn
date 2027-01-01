@@ -4,11 +4,15 @@
     python scripts/check.py quick tests/data --gpu -n 4             # CPU and GPU tests, 4 CPU processes
     python scripts/check.py quick tests/scripts --slow              # also the slow CPU tests
     python scripts/check.py quick tests/data -- -k mixup --runxfail # the rest goes to pytest
-    python scripts/check.py full                                    # at the end of a task
+    python scripts/check.py affected --base HEAD~2                   # include two intermediate commits
+    python scripts/check.py affected --base HEAD --list              # preview working-tree changes
+    python scripts/check.py full                                    # all tests
     python scripts/check.py full --sequential                       # one suite at a time, for timings
 
 `quick` runs the given tests, the slow ones only with --slow, and ruff compared
 with HEAD.
+`affected` collects all tests and runs the full set of markers on selected
+files. Ruff is compared with --base. No change since --base is an error. Unknown changes and shared code trigger a full run.
 `full` runs the default CPU tests, then the slow CPU tests, then `gpu and not
 slow`, and the same ruff check. It does not start next to mutate.py. The GPU
 tests always use one process. By
@@ -38,8 +42,9 @@ import time
 from collections import Counter
 
 try:
-    from scripts import devtools
+    from scripts import affected, devtools
 except ImportError:
+    import affected
     import devtools
 
 FAST = "not slow and not gpu and not network"
@@ -62,7 +67,7 @@ class Check:
         with self.lock:
             print(text, flush=True)
 
-    def suite(self, name, marker, paths=(), workers=1, extra=()):
+    def suite(self, name, marker, paths=(), workers=1, extra=(), optional=False):
         """Run one pytest process (or `workers` CPU processes) and judge its results."""
         slug = name.replace(" ", "-").lower()
         log, junit = self.out / f"{slug}.log", self.out / f"{slug}.xml"
@@ -73,11 +78,16 @@ class Check:
         start = time.perf_counter()
         try:
             code = devtools.run_logged(command, log, env=devtools.with_kernel_cache())
-            verdict, text = self.judge(code, junit, log, marker)
+            if optional and code == 5:
+                verdict, text = OK, f"no tests matching {marker!r} in selected files"
+            else:
+                verdict, text = self.judge(code, junit, log, marker)
         except Exception as exc:  # a crash in a thread must not look like a pass
             verdict, text = BROKEN, f"{type(exc).__name__}: {exc}\n{last_lines(log)}"
         seconds = time.perf_counter() - start
-        shutil.rmtree(self.out / slug, ignore_errors=True)
+        # A failed test can point to nested process logs under its tmp_path.
+        if verdict == OK:
+            shutil.rmtree(self.out / slug, ignore_errors=True)
         self.codes.append(verdict)
         head, _, details = text.partition("\n")
         self.say(f"{name:9} {'ok' if verdict == OK else 'NOT OK':6} {head}  [{seconds:.0f} s]")
@@ -103,12 +113,12 @@ class Check:
             return FAILED, f"{results}. No test ran\n{skipped}"
         return OK, f"{results}\n{skipped}" if skipped else str(results)
 
-    def ruff(self):
-        """Compare the ruff problems of the working tree with HEAD."""
+    def ruff(self, base="HEAD"):
+        """Compare the ruff problems of the working tree with a commit."""
         try:
             now = lint(self.python, devtools.REPO)
             head = self.out / "head"
-            with tarfile.open(fileobj=io.BytesIO(devtools.git("archive", "HEAD"))) as tar:
+            with tarfile.open(fileobj=io.BytesIO(devtools.git("archive", base))) as tar:
                 tar.extractall(head, filter="data")
             before = lint(self.python, head)
             shutil.rmtree(head, ignore_errors=True)
@@ -121,7 +131,7 @@ class Check:
         library = sum(not f.startswith("scripts/") for f, _, _ in now)
         self.codes.append(FAILED if new else OK)
         self.say(f"ruff      {'NOT OK' if new else 'ok':6} {library} problems in lunarlearn tests, "
-                 f"{len(now) - library} in scripts, {sum(new.values())} more than HEAD")
+                 f"{len(now) - library} in scripts, {sum(new.values())} more than {base}")
         if new:
             lines = [f"{f}:{line} {rule}" for f, rule, line in now if (f, rule) in new]
             self.reports.append("===== ruff, files and rules with new problems =====\n" + "\n".join(lines))
@@ -167,12 +177,19 @@ def main(argv=None):
     quick.add_argument("--slow", action="store_true", help="also run the slow CPU tests of these paths")
     quick.add_argument("-n", type=int, default=1, help="CPU test processes (default 1)")
     full = commands.add_parser("full", help="all CPU tests, slow CPU tests, GPU tests and ruff")
-    full.add_argument("--sequential", action="store_true", help="CPU first, then GPU, nothing in parallel")
+    changed = commands.add_parser("affected", help="tests affected by changes since a commit")
+    changed.add_argument("--base", required=True, help="last commit before the task")
+    changed.add_argument("--list", action="store_true", help="only print selected files")
+    for mode in (full, changed):
+        mode.add_argument("--sequential", action="store_true", help="CPU first, then GPU, nothing in parallel")
     args = parser.parse_args(argv)
-    if args.command == "full" and extra:
-        parser.error("full takes no pytest arguments, because they could leave tests out")
+    if args.command != "quick" and extra:
+        parser.error(f"{args.command} takes no pytest arguments, because they could leave tests out")
 
     try:
+        if args.command == "affected" and args.list:
+            selection(args.base, listing=True)
+            return OK
         python, version = devtools.find_python(), devtools.code_version()
         for path in getattr(args, "paths", []):
             if not (devtools.REPO / path.split("::")[0]).exists():
@@ -182,7 +199,7 @@ def main(argv=None):
         return BROKEN
 
     try:
-        full = args.command == "full"
+        full = args.command != "quick"
         with devtools.running("check full" if full else "check quick", ("compare", "mutate") if full else ("compare",)):
             # Created after the lock, so a refused run leaves no empty directory of logs.
             return run(args, extra, python, version, devtools.output_dir("check"))
@@ -191,11 +208,26 @@ def main(argv=None):
         return BROKEN
 
 
+def selection(base, listing=False):
+    """Print the decision. None means pytest should use normal full discovery."""
+    changed = affected.changes(base)
+    if not changed:
+        raise devtools.ToolError(f"nothing changed since {base}, so there is nothing to check. "
+                                 "Give the last commit before the task as --base.")
+    files, total, reason = affected.select(changed)
+    print(f"Selected {len(files)}/{total} test files" + (f" (full: {reason})" if reason else ""), flush=True)
+    if listing:
+        for path in sorted(files):
+            print(path)
+    return None if reason else sorted(files)
+
+
 def run(args, extra, python, version, out):
     """Run the chosen suites and print the result. Return the exit code."""
     check, before, start = Check(python, out), devtools.code_state(), time.perf_counter()
     print(f"check {args.command}, code {version}\npython {python}\nlogs {out}", flush=True)
-    check.ruff()
+    paths = selection(args.base) if args.command == "affected" else None
+    check.ruff(args.base if args.command == "affected" else "HEAD")
     if args.command == "quick":
         cpu = [lambda: check.suite("CPU", FAST, args.paths, args.n, extra)]
         if args.slow:
@@ -206,9 +238,24 @@ def run(args, extra, python, version, out):
         sequential = args.sequential
         # Next to the GPU tests one core stays free for their process.
         workers = max(1, min(4, os.cpu_count() or 1) - (not sequential))
-        cpu = [lambda: check.suite("CPU", FAST, workers=workers),
-               lambda: check.suite("CPU slow", SLOW, workers=workers)]
-        gpu = [lambda: check.suite("GPU", GPU)]
+        if paths is not None:
+            # Explicit paths alone hide duplicate filenames and broken imports elsewhere.
+            log = out / "collection.log"
+            command = [python, "-m", "pytest", "--collect-only", "-q", "-m", "",
+                       "-o", f"cache_dir={out / 'cache'}", f"--basetemp={out / 'collect'}"]
+            if devtools.run_logged(command, log, env=devtools.with_kernel_cache()):
+                check.codes.append(FAILED)
+                check.reports.append(failures(log))
+                paths = []
+            else:
+                check.say("Collected all tests")
+        subset = paths is not None
+        cpu = [lambda: check.suite("CPU", FAST, paths or (), workers, optional=subset),
+               lambda: check.suite("CPU slow", SLOW, paths or (), workers, optional=subset)]
+        gpu = [lambda: check.suite("GPU", GPU, paths or (), optional=subset)]
+        if paths == []:
+            check.say("No test files to run")
+            cpu, gpu = [], []
     lanes = [cpu + gpu] if sequential else [cpu, gpu]
     threads = [threading.Thread(target=lambda lane=lane: [job() for job in lane]) for lane in lanes]
     for thread in threads:

@@ -2,8 +2,9 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
     Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
 )
-from lunarlearn.ml.decomp.utils import _check_n_components, _eigh, _fix_signs
+from lunarlearn.ml.decomp.utils import _check_n_components, _fix_signs
 from lunarlearn.core import Tensor
+from lunarlearn.utils.linalg import _eigh
 
 
 

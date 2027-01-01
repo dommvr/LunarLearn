@@ -13,7 +13,7 @@ from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.layers.dropout import Dropout
 from lunarlearn.nn.layers.flatten import Flatten
 from tests.core.ops_checks import ops_backend as ops_backend
-from tests.helpers import assert_close_torch, to_torch
+from tests.helpers import assert_close_torch, check_grad, to_torch
 from tests.nn.activations.test_activations import _REFERENCES as TORCH_ACTIVATIONS
 
 
@@ -42,6 +42,30 @@ def _backward(actual, expected):
     upstream = np.random.default_rng(42).standard_normal(expected.shape).astype(actual.dtype)
     actual.backward(backend.get_array_module(actual.data).asarray(upstream))
     expected.backward(to_torch(upstream))
+
+
+@pytest.mark.parametrize("checkpointed", [False, True])
+def test_frozen_dense_input_gradient(lunar, ops_backend, checkpointed):
+    from lunarlearn.core.tensor import checkpoint
+
+    layer = Dense(3)
+    layer.initialize((4,))
+    layer.freeze()
+    forward = (lambda x: checkpoint(layer, x)) if checkpointed else layer
+    check_grad(forward, [_VALUES])
+    assert layer.W.grad is layer.b.grad is None
+    output = forward(lunar.Tensor(_VALUES))
+    assert not output.requires_grad and not output._prev
+    assert_close_torch(output, _torch_linear(layer).requires_grad_(False)(to_torch(_VALUES)))
+
+
+def test_layer_flag_preserves_parameter_tracking(lunar, ops_backend):
+    layer = Dense(3)
+    layer.frozen = True
+    layer(lunar.Tensor(_VALUES)).sum().backward()
+    assert not layer.W.frozen and not layer.b.frozen
+    assert_close_torch(layer.W.grad, np.tile(_VALUES.sum(axis=0), (3, 1)))
+    assert_close_torch(layer.b.grad, np.full((1, 3), len(_VALUES)))
 
 
 def _assert_matches_linear(layer, x, activation):

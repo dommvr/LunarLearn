@@ -1,7 +1,8 @@
 from functools import lru_cache
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import ops
+from lunarlearn.core import Tensor, ops
+from lunarlearn.core.backend import kernels
 
 
 @lru_cache(maxsize=16)
@@ -29,12 +30,36 @@ def _rotary_angles(xp, device_id, start_pos, length, dim, dtype):
 
 def _rotate_pairs(x, start_pos):
     """Rotate adjacent features through position-dependent angles."""
+    if kernels.usable(x.data, allow_half=True):
+        return ops.dispatch_amp("rotary", _rotary_impl, x, start_pos)
+    return _rotary_composite(x, start_pos)
+
+
+def _pair_angles(x, start_pos, dtype):
     xp = backend.get_array_module(x.data)
     length, dim = x.shape[-2:]
     if dim % 2:
         raise ValueError(f"RoPE requires an even head dimension, got {dim}")
 
-    cos, sin = _rotary_angles(xp, backend._device_id(xp), start_pos, length, dim, x.dtype)
+    return _rotary_angles(xp, backend._device_id(xp), start_pos, length, dim, dtype)
+
+
+def _rotary_impl(x, start_pos):
+    xp = backend.get_array_module(x.data)
+    dtype = xp.float32 if x.dtype == xp.float16 else x.dtype
+    cos, sin = _pair_angles(x, start_pos, dtype)
+    out = Tensor._from_result(kernels.rotary(x.data, cos, sin))
+    out.is_leaf = False
+    out.grad_fn = "rotary"
+
+    def _backward(grad):
+        x._accumulate_grad(kernels.rotary(grad, cos, sin, inverse=True))
+
+    return ops._record_fusion(out, _backward, lambda value: _rotary_composite(value, start_pos), x)
+
+
+def _rotary_composite(x, start_pos):
+    cos, sin = _pair_angles(x, start_pos, x.dtype)
 
     # Real and imaginary parts of (even + i * odd) * exp(i * angle).
     even, odd = x[..., ::2], x[..., 1::2]
@@ -47,6 +72,7 @@ def apply_rope(Q, K, start_pos: int = 0):
 
     Each pair r rotates by p * 10000**(-2r/d) at position p. Both sequences
     start at integer start_pos (default 0). An odd d raises ValueError.
+    With GPU fusion each input activation hook sees its rotated result once.
     """
     return _rotate_pairs(Q, start_pos), _rotate_pairs(K, start_pos)
 

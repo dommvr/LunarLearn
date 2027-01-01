@@ -120,6 +120,9 @@ class LogisticRegression(Estimator, ClassifierMixin):
             If X or y is on another device than the active backend.
 
         After any exception an estimator fitted before keeps its model.
+        If the caller has a scaled step in progress, fit uses a separate AMP
+        state with the caller's autocast dtype and the configured initial
+        loss scale. It restores the caller's step on both success and failure.
         """
         # The checked arrays have no graph. A graph of the features would be freed by the first
         # backward, and the second step would fail.
@@ -132,11 +135,20 @@ class LogisticRegression(Estimator, ClassifierMixin):
         # The training changes the attributes in place. If it fails, the last model comes back.
         # Every fit creates new parameters and never writes to the old ones.
         last_model = vars(self).copy()
+        # A fit can take several steps. None may consume the caller's
+        # pending scale, overflow flag or set of already unscaled models.
+        caller = amp.STATE
+        if caller.loss_scaled:
+            amp.STATE = amp._AmpState()
+            amp.STATE.compute_dtype = caller.compute_dtype
         try:
             self._train(X, y, classes, use_amp)
-        except Exception:
+        except BaseException:
             vars(self).update(last_model)
+            amp.update_scale()
             raise
+        finally:
+            amp.STATE = caller
         return self
 
     def _train(self, X: Tensor, y: Tensor, classes, use_amp: bool):

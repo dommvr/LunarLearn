@@ -34,6 +34,7 @@ class _AmpState:
     # Default op policy
     FP16_SAFE = {
         "abs", "neg", "tanh", "relu", "clip",
+        "rotary", "gelu", "swish", "swiglu",
         "add", "subtract", "multiply", "maximum",
         "minimum", "where",
         "matmul", "dot", "einsum",
@@ -193,6 +194,49 @@ def scale_loss(loss):
     STATE.loss_scaled = True
     return scaled
 
+def unscale(grad):
+    """Divide a gradient of a scaled loss by S so that a loss can use its true value.
+
+    The derivative of S * L is S * dL/dx. A penalty such as mean(||g||**2) would
+    otherwise contain S**2, and scaling the final loss would multiply it by S again.
+    The division is recorded in the graph, so the penalty can be differentiated.
+    Unlike `unscale_grads`, which divides `Parameter.grad` in place before the
+    optimizer step, this function leaves all gradients of the model unchanged.
+
+    Args:
+        grad (Tensor): Gradient of any shape from `autograd.grad` on a scaled loss.
+
+    Returns:
+        Tensor: grad / S of the same shape in the master dtype (float32 by default),
+        converted before the division, because small float16 values would round to
+        zero. If no loss was scaled since `update_scale()`, `grad` itself.
+
+    Notes:
+        Call it before `update_scale()`, which may change S. A NaN or infinity
+        in `grad` blocks every pending model step using this scale, even when
+        the penalty is independent of the trainable parameters. Completed
+        steps stand. The check stays on the device until a step or scale check.
+
+    Example:
+        >>> from lunarlearn.amp import amp
+        >>> from lunarlearn.core import autograd, ops
+        >>> x.requires_grad = True
+        >>> with amp.autocast():
+        ...     loss = loss_fn(model(x), y)
+        >>> g, = autograd.grad(amp.scale_loss(loss), x, create_graph=True)
+        >>> g = amp.unscale(g)                          # dL/dx without S
+        >>> penalty = ops.mean(ops.sum(g * g, axis=1))  # mean(||g||**2)
+        >>> amp.scale_loss(loss + 0.1 * penalty).backward()
+        >>> amp.step_if_ready(optimizer, model)
+        >>> amp.update_scale()
+    """
+    if not STATE.loss_scaled:
+        return grad
+    with _suspend_casting():
+        master = grad.to(dtype=backend.DTYPE)
+        STATE.scaler._record_penalty(master.data)
+        return master / STATE.scaler.scale
+
 def unscale_grads(model):
     """Unscale a model's gradients once before optional clipping.
 
@@ -205,7 +249,9 @@ def unscale_grads(model):
 
     Returns:
         bool: Whether to take the optimizer step. The result is reused by
-        `step_if_ready`, including when non-finite gradients require skipping it.
+        `step_if_ready`. Non-finite trainable gradients block this model only.
+        A non-finite gradient in `unscale` blocks all pending models until
+        `update_scale()`. In both cases return False and leave gradients unchanged.
 
     Raises:
         RuntimeError: If this model was already unscaled in the current scaled step.
@@ -225,6 +271,10 @@ def unscale_grads(model):
 def step_if_ready(optimizer, model):
     """Unscale if necessary and update the model only for a safe step.
 
+    A non-finite gradient in `unscale` blocks all remaining steps until
+    `update_scale()`, even for a model already checked by `unscale_grads`.
+    It does not roll back completed steps.
+
     Args:
         optimizer (BaseOptimizer): Optimizer receiving the model's parameter descriptors.
         model (Module): Model used for the backward pass.
@@ -242,6 +292,8 @@ def step_if_ready(optimizer, model):
             )
         if key in STATE.unscaled:
             _, ready = STATE.unscaled[key]
+            # A penalty may have been evaluated after clipping this model.
+            ready = ready and STATE.scaler._check_finite()
         else:
             ready = unscale_grads(model)
         STATE.stepped.add(key)
@@ -256,8 +308,10 @@ def update_scale():
     `unscale_grads(model)` before clipping, then call `step_if_ready` per
     model and `update_scale()` once. Call `update_scale()` even if the
     iteration is interrupted. This ends loss scaling for the iteration and
-    releases all model references, including those for skipped steps. If no
-    model's gradients were unscaled, the scale and growth counter stay unchanged.
+    releases all model references, including those for skipped steps. A NaN
+    or infinity in any `unscale` call reduces the scale once, even without
+    a model check, and the block on pending steps ends here. Otherwise, if
+    no model was checked, the scale and growth counter stay unchanged.
     """
     if STATE.loss_scaled:
         STATE.scaler.update()

@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
-from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
+from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y, _mean_scale
 from lunarlearn.ml.ensemble.utils import (
     _check_model_and_X,
     _gradient_boosting_importances,
@@ -93,7 +93,7 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            or if n_estimators <= 0.
+            if n_estimators <= 0, or if boosting produces nonfinite residuals.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -101,9 +101,20 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
             raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
         X, y = _check_X_y(X, y)
 
-        init = float(y.mean())
+        # Even a finite initial prediction can have an overflowing sum.
+        scale = _mean_scale(y)
+        scaled = y / scale
+        initial = scaled.mean()
+        # Correct the rounding error near the upper limit before restoring units.
+        if float(scale) != 1:
+            initial += (scaled - initial).mean()
+        init = float(initial * scale)
         F = backend.xp.full_like(y, init)  # predictions of the training samples
 
+        divergence = (
+            f"Boosting produced nonfinite residuals with learning_rate={self.learning_rate}. "
+            "Reduce the step size or scale the targets."
+        )
         estimators = []
         for _ in range(self.n_estimators):
             tree = DecisionTreeRegressor(
@@ -111,10 +122,21 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
                 min_samples_split=self.min_samples_split,
                 min_samples_leaf=self.min_samples_leaf,
             )
-            tree.fit(X, y - F)
+            residual = y - F
+            try:
+                tree.fit(X, residual)
+            except ValueError as exc:
+                # The tree already checks its targets. Read the device again
+                # only on failure to distinguish divergence from a bad option.
+                if not backend.xp.isfinite(residual).all():
+                    raise ValueError(divergence) from exc
+                raise
             F += self.learning_rate * tree.predict(X).data
             estimators.append(tree)
 
+        # No next tree will validate the final update.
+        if not backend.xp.isfinite(y - F).all():
+            raise ValueError(divergence)
         self.init_ = init
         self.estimators_ = estimators
         self.feature_importances_ = _gradient_boosting_importances(estimators)

@@ -6,9 +6,11 @@ from lunarlearn.train.callbacks.callback import Callback
 class FreezeManager(Callback):
     """Apply freeze policies at the start of each zero-based epoch.
 
-    Freezing blocks optimizer updates and weight decay. Gradient tracking
-    and training mode stay unchanged, so BatchNorm can still update its
-    running statistics. Re-register the same policies when resuming training.
+    Freezing blocks optimizer updates and weight decay. The requires_grad
+    flag stays unchanged, but from the next forward pass to_compute()
+    detaches frozen weights so they receive no gradients. Training mode
+    stays unchanged, so BatchNorm can still update its running statistics.
+    Re-register the same policies when resuming training.
 
     Args:
         model (Module): Model whose named modules and parameters are targets.

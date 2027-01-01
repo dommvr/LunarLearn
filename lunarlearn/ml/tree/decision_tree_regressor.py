@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
-from lunarlearn.ml.base import RegressorMixin, _check_X_y
+from lunarlearn.ml.base import RegressorMixin, _check_X_y, _mean_scale
 from lunarlearn.ml.tree.base_decision_tree import BaseDecisionTree
 from lunarlearn.ml.tree.utils import _check_sample_weight, _resolve_max_features
 
@@ -131,7 +131,17 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
         X, y = _check_X_y(X, y)
         weights = _check_sample_weight(sample_weight, len(X))
         max_features = _resolve_max_features(X.shape[1], self.max_features)
+        # One divisor protects every node: weights are below one and no
+        # child has more terms than the root. Scaling by 2^k preserves ties.
+        scale = int(_mean_scale(y))
+        if scale != 1:
+            y = y / scale
         self._build_tree(X, y, weights, max_features)
+        if scale != 1:
+            for node in self._nodes:
+                node.value *= scale
+            # Boosting compares decreases across trees in the original units.
+            self._importance_exponent += scale.bit_length() - 1
         return self
 
     def predict(self, X: Tensor) -> Tensor:

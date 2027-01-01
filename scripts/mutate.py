@@ -79,7 +79,7 @@ def pytest_unconfigure():
 
 @dataclass
 class Fault:
-    """One deliberate change of the library code."""
+    """One deliberate change of library or developer script code."""
 
     name: str
     file: str
@@ -128,9 +128,10 @@ def read_faults(path, only=()):
             raise devtools.ToolError(f"fault '{label}': needs name, file, old and new; "
                                      "tests and count are optional")
         entry["file"] = Path(entry["file"]).as_posix()
-        if not entry["file"].startswith("lunarlearn/") or ".." in entry["file"] \
+        if not entry["file"].startswith(("lunarlearn/", "scripts/")) or ".." in entry["file"] \
+                or not entry["file"].endswith(".py") \
                 or not (devtools.REPO / entry["file"]).is_file():
-            raise devtools.ToolError(f"fault '{label}': no such library file: {entry['file']}")
+            raise devtools.ToolError(f"fault '{label}': no such library or script file: {entry['file']}")
         if not entry["old"] or entry["old"] == entry["new"]:
             raise devtools.ToolError(f"fault '{label}': `old` is empty or equal to `new`")
         if isinstance(default, str) or isinstance(entry["tests"], str) or not entry["tests"]:
@@ -159,7 +160,7 @@ class Runner:
         self.timeout = {}                  # (marker, tests) -> seconds
         self.gpu_lock = threading.Lock()   # the GPU tests always use one process
 
-    def prepare(self, patch=None):
+    def prepare(self, patch=None, *, scripts=False):
         """Copy the working tree once, with LF line ends, and apply the patch."""
         self.template.mkdir()
         devtools.copy_tree(self.template)
@@ -169,6 +170,15 @@ class Runner:
                 path.write_bytes(data.replace(b"\r\n", b"\n"))
         if patch:
             self.apply_patch(patch)
+        if scripts:
+            # The benchmark and check tests query HEAD. Keep the fixture local
+            # to the copies, without linking them to the developer's repository.
+            for args in (["init", "-q", "-b", "mutation"], ["add", "."],
+                         ["-c", "user.name=test", "-c", "user.email=test@example.com",
+                          "commit", "-qm", "Unmodified test copy"]):
+                result = subprocess.run(["git", *args], cwd=self.template, capture_output=True)
+                if result.returncode:
+                    raise devtools.ToolError(result.stderr.decode("utf-8", "replace"))
         (self.template / "mutate_guard.py").write_text(GUARD, encoding="utf-8")
         # Bytecode is normally matched by time and size, so "+" changed to "-" within one
         # second would run the old code. These files are matched by a hash of the source.
@@ -338,7 +348,7 @@ def run(args, extra):
         faults = read_faults(args.faults, args.only)
         out = devtools.output_dir("mutate")
         runner = Runner(devtools.find_python(), out, [*(["--runxfail"] if args.patch else []), *extra])
-        runner.prepare(args.patch)
+        runner.prepare(args.patch, scripts=any(f.file.startswith("scripts/") for f in faults))
         # Every fault must fit before the first test starts.
         for fault in faults:
             fault.change((runner.template / fault.file).read_text(encoding="utf-8"))

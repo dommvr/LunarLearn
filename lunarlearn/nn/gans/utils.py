@@ -1,8 +1,7 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import Tensor, autograd, ops
 from lunarlearn.amp import amp
 from lunarlearn.nn.layers.base_layer import _activity_penalties_paused
-from lunarlearn.nn.module import Module
 
 
 def vanilla(d_real, d_fake):
@@ -75,55 +74,41 @@ def sample_noise(
 
 _PENALTY_MODES = ("r1", "standard")
 
-_SECOND_ORDER_MESSAGE = (
-    "Training with a gradient penalty needs the gradient of a gradient. Second-order "
-    "derivatives are not supported until F8 (D-008, K-014). Wrap the layers of the "
-    "discriminator in SpectralNorm instead, or measure the penalty inside no_grad()."
-)
-
-
-def _require_no_grad():
-    if backend.is_grad_enabled():
-        # The measured gradient is a constant. In a loss it would silently
-        # contribute nothing to the weights of the discriminator.
-        raise NotImplementedError(_SECOND_ORDER_MESSAGE)
-
 
 def _input_gradient(disc, x, enable_amp):
-    """Return d(sum of scores)/dx as an array, leaving the gradients of disc unchanged.
+    """Differentiate the sum of scores without accumulating into parameter gradients.
 
-    Sample i affects only its own score, so row i holds the gradient of D(x_i).
-    BatchNorm in training mode is an exception, because it mixes the batch.
+    Rows are per-sample derivatives when scores are independent. BatchNorm in
+    training mode mixes samples, so each row then includes cross-sample terms.
     """
-    has_weights = isinstance(disc, Module)
-    grads = {id(p): p.grad for p in disc.parameters()} if has_weights else {}
-    try:
-        # A penalty collected here would join the user's loss, although its
-        # graph is already freed by the backward() below.
-        with backend.enabled_grad(), _activity_penalties_paused(), amp.autocast(enabled=enable_amp):
-            # A separate leaf keeps the caller's tensor and its requires_grad unchanged.
-            x = Tensor(x.data, requires_grad=True, dtype=x.dtype, device=x.device)
-            # No loss scaling: unlike in a mean loss, dD/dx is not divided by N.
-            disc(x).sum().backward()
-    finally:
-        if has_weights:
-            # backward() also reached the weights. A measurement between the
-            # user's backward() and optimizer step must not change the update.
-            for p in disc.parameters():
-                p.grad = grads.get(id(p))
-    return x.grad
+    training = backend.is_grad_enabled()
+    with backend.enabled_grad(), _activity_penalties_paused(), amp.autocast(enabled=enable_amp):
+        # A fresh leaf isolates the penalty from the generator and the caller's data.
+        x = Tensor(x.data, requires_grad=True, dtype=x.dtype, device=x.device)
+        scores = disc(x).sum()
+        if not training:
+            # Measurements must leave the loss scaler and pending updates alone.
+            return autograd.grad(scores, x)[0]
+        with amp._suspend_casting():
+            # Seed each score with S/N. S alone can overflow float16 at 65536.
+            scaled = amp.STATE.active or amp.STATE.loss_scaled
+            if scaled:
+                scores = scores / x.shape[0]
+            grad, = autograd.grad(amp.scale_loss(scores), x, create_graph=True)
+            # Restore the derivative of the sum in master precision before the norm.
+            grad = amp.unscale(grad)
+            return grad * x.shape[0] if scaled else grad
 
 
 def standard_penalty(disc, real, fake, gamma=10.0, enable_amp=True):
-    """Measure the WGAN-GP penalty (Gulrajani et al., 2017).
+    """Compute the WGAN-GP penalty (Gulrajani et al., 2017).
 
     gamma * mean_i (||dD(x_i)/dx_i||_2 - 1)**2 at random points
     x_i = eps_i * real_i + (1 - eps_i) * fake_i with eps_i ~ U(0, 1).
-    Works only inside no_grad(), as a measurement. Scores are computed in the
-    current mode of disc, so call disc.eval() first to keep its buffers unchanged.
-    The result is a constant: adding it to a loss changes the value of the loss,
-    but not the gradients of disc, and this function cannot detect such use.
-    The measurement adds no activity penalties to the layers of disc.
+    Differentiate the sum of scores with respect to detached samples. This
+    gives per-sample gradients for independent scores. The extra forward
+    collects no activity penalties but updates buffers in training mode.
+    Use disc.eval() and no_grad() for a measurement without buffer updates.
 
     Args:
         disc (callable): Discriminator returning one score per sample.
@@ -133,13 +118,12 @@ def standard_penalty(disc, real, fake, gamma=10.0, enable_amp=True):
         enable_amp (bool): Run disc in mixed precision when it is available.
 
     Returns:
-        Tensor: Scalar penalty without a graph, independent of the AMP loss scale.
+        Tensor: Scalar penalty differentiable in disc weights unless inside no_grad().
 
     Raises:
-        NotImplementedError: If gradients are enabled (second-order derivatives, F8).
+        NotImplementedError: If the input path lacks a second-order rule during training.
         ValueError: If fake is None.
     """
-    _require_no_grad()
     if fake is None:
         raise ValueError("fake must be a batch of generated samples for the 'standard' penalty, got None")
     # One eps per sample, broadcast over all feature axes.
@@ -153,18 +137,17 @@ def standard_penalty(disc, real, fake, gamma=10.0, enable_amp=True):
         return ops.mean((norm - 1.0) ** 2) * gamma
 
     # Squares of float16 values could overflow, so keep the formula in master precision.
-    return amp.dispatch_amp("gradient_penalty", penalty, Tensor(grad))
+    return amp.dispatch_amp("gradient_penalty", penalty, grad)
 
 
 def r1_penalty(disc, real, gamma=10.0, enable_amp=True):
-    """Measure the R1 penalty (Mescheder et al., 2018).
+    """Compute the R1 penalty (Mescheder et al., 2018).
 
     gamma / 2 * mean_i ||dD(x_i)/dx_i||_2**2 at the real samples x_i.
-    Works only inside no_grad(), as a measurement. Scores are computed in the
-    current mode of disc, so call disc.eval() first to keep its buffers unchanged.
-    The result is a constant: adding it to a loss changes the value of the loss,
-    but not the gradients of disc, and this function cannot detect such use.
-    The measurement adds no activity penalties to the layers of disc.
+    Differentiate the sum of scores with respect to detached samples. This
+    gives per-sample gradients for independent scores. The extra forward
+    collects no activity penalties but updates buffers in training mode.
+    Use disc.eval() and no_grad() for a measurement without buffer updates.
 
     Args:
         disc (callable): Discriminator returning one score per sample.
@@ -173,26 +156,25 @@ def r1_penalty(disc, real, gamma=10.0, enable_amp=True):
         enable_amp (bool): Run disc in mixed precision when it is available.
 
     Returns:
-        Tensor: Scalar penalty without a graph, independent of the AMP loss scale.
+        Tensor: Scalar penalty differentiable in disc weights unless inside no_grad().
 
     Raises:
-        NotImplementedError: If gradients are enabled (second-order derivatives, F8).
+        NotImplementedError: If the input path lacks a second-order rule during training.
     """
-    _require_no_grad()
     grad = _input_gradient(disc, real, enable_amp)
 
     def penalty(grad):
         flat = grad.reshape(grad.shape[0], -1)  # (N, ...) -> (N, D)
         return ops.mean(ops.sum(flat ** 2, axis=1)) * (gamma / 2)
 
-    return amp.dispatch_amp("gradient_penalty", penalty, Tensor(grad))
+    return amp.dispatch_amp("gradient_penalty", penalty, grad)
 
 
 def gradient_penalty(disc, real, fake=None, gamma=10.0, mode="r1", enable_amp=True):
-    """Measure the penalty selected by mode inside no_grad().
+    """Compute R1 on real samples or WGAN-GP on interpolated samples.
 
-    The result is a constant: adding it to a loss does not change the gradients
-    of disc.
+    See r1_penalty and standard_penalty for the formulas. The penalty
+    differentiates through the discriminator only.
 
     Args:
         disc (callable): Discriminator returning one score per sample.
@@ -203,11 +185,11 @@ def gradient_penalty(disc, real, fake=None, gamma=10.0, mode="r1", enable_amp=Tr
         enable_amp (bool): Run disc in mixed precision when it is available.
 
     Returns:
-        Tensor: Scalar penalty without a graph.
+        Tensor: Scalar penalty, detached inside no_grad().
 
     Raises:
         ValueError: If mode is unknown, or if fake is None in mode "standard".
-        NotImplementedError: If gradients are enabled (second-order derivatives, F8).
+        NotImplementedError: If the input path lacks a second-order rule during training.
     """
     if mode == "standard":
         return standard_penalty(disc, real, fake, gamma, enable_amp)

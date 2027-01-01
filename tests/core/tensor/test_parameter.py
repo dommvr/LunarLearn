@@ -14,6 +14,67 @@ def test_requires_grad_reads_master(lunar):
     assert p.state_dict()["requires_grad"] is True
 
 
+def test_frozen_copy_per_forward(lunar, ops_backend):
+    p = lunar.Parameter([2., -3.])
+    ref = to_torch(p.data, requires_grad=True)
+    for frozen in (False, True, False):
+        p.zero_grad()
+        p.frozen = frozen
+        ref.grad = None
+        ref.requires_grad_(not frozen)
+        x = lunar.Tensor([[1., 2.], [3., 4.]], requires_grad=True)
+        tx = to_torch(x, requires_grad=True)
+        weight = p.to_compute()
+        (x * weight).sum().backward()
+        (tx * ref).sum().backward()
+        assert_close_torch(x.grad, tx.grad)
+        assert p.requires_grad and p.master.requires_grad
+        assert weight.requires_grad == ref.requires_grad
+        if frozen:
+            assert p.grad is ref.grad is None
+        else:
+            assert_close_torch(p.grad, ref.grad)
+
+
+def test_restored_frozen_copy_is_independent(lunar, ops_backend):
+    p = lunar.Parameter([1., 2.])
+    p.frozen = True
+    restored = lunar.Parameter([0., 0.])
+    restored.load_state_dict(p.state_dict())
+    weight = restored.to_compute()
+    assert restored.frozen and restored.requires_grad
+    assert not weight.requires_grad and not weight._prev
+    weight.data[0] = 9
+    assert restored.data[0].item() == 1
+
+
+@pytest.mark.parametrize("override", [None, "float32"])
+def test_frozen_copy_follows_autocast(lunar, ops_backend, monkeypatch, override):
+    from lunarlearn.amp import amp
+
+    lunar.set_mixed_precision(True)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    monkeypatch.setattr(amp._AmpState, "available", True)
+    p = lunar.Parameter([0.1, -0.3])
+    p.frozen = True
+    expected = to_torch(p.data).to(torch.float32 if override else torch.float16)
+    with amp.autocast(dtype=override):
+        weight = p.to_compute()
+    assert weight.dtype == np.dtype(override or "float16")
+    assert_close_torch(weight, expected, rtol=0, atol=0)
+    assert p.to_compute().dtype == p.data.dtype == np.float64
+
+
+def test_frozen_copy_keeps_activation_hooks(lunar):
+    p = lunar.Parameter([0.1, -0.3])
+    p.frozen = True
+    seen = []
+    p.register_activation_hook(lambda out: seen.append(out.data.copy()))
+    p.to_compute() * 2
+    assert len(seen) == 1
+    assert_close_torch(seen[0], to_torch([0.2, -0.6]))
+
+
 def test_requires_grad_controls_backward(lunar):
     p = lunar.Parameter([[0.5, -2.0]])
     weight = to_torch(p.data)
@@ -267,12 +328,13 @@ def test_parameter_state_roundtrip_over_existing_parameter(lunar, with_grad):
     target = lunar.Parameter(np.array([1.1, 1.3]), requires_grad=with_grad)
     source.weight_decay = 0.1
     source.lr_scale = 0.7
-    source.frozen = True
     reference = torch.nn.Parameter(to_torch(values), requires_grad=with_grad)
     target.master.grad = np.array([1.1, 1.1])
     if with_grad:
         (source.to_compute() * 0.3).sum().backward()
         (reference * 0.3).sum().backward()
+    # Freezing does not discard an existing gradient from an earlier forward.
+    source.frozen = True
 
     target.load_state_dict(source.state_dict())
 
