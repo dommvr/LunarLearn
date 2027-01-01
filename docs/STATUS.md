@@ -57,7 +57,7 @@ Czwarte, powtórzenie fuzji bez `autocast` z forwardu, zostaje niewykryte. Z ana
 | `4f27175`, CPU | −5,0 / −8,3 | −0,9 / +4,5 | +0,4 / −10,8\* | +1,2 / −2,3 |
 | `4f27175`, GTX 1060, włączone | +0,4 / −3,2 | −2,6 / +2,8 | −5,3 / +6,6 | +0,2 / +6,5 |
 
-- Druga seria ma wyraźnie większy rozrzut (M1 na CPU 4,9 → 8,0 ms dla tej samej wersji), więc komputer był wtedy obciążony. Żaden wzrost nie jest `clear`.
+- Druga seria ma wyraźnie większy rozrzut (M1 na CPU dla `4f27175`: 5,1 → 8,0 ms), więc komputer był wtedy obciążony. Żaden wzrost nie jest `clear`.
 - Bitowo: CPU identyczne z `1bfc102` i `4f27175`. GTX 1060: M1 i M2 identyczne, M3 identyczne z `4f27175` oraz z `1bfc102` bez kerneli (różne tokeny, bo przy powtórzonych atomowe dodawanie nie jest powtarzalne). Z kernelami wobec `1bfc102` znana różnica z F8.7, 448 z 2080 logitów, maks. 4,77e−7.
 
 **Kroki odłożone (D-275).** Brak. `F8.10-kandydat-krok-4` (`e1f14b7`) to wdrożona już kopia, nic od niej nie zależy.
