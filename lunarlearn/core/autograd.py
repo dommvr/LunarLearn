@@ -76,6 +76,8 @@ def grad(outputs, inputs, grad_outputs=None, retain_graph=None, create_graph=Fal
         g is dropped. Prefer this function to backward(create_graph=True) for penalties:
         it stores no gradient on the weights, which would keep both graphs alive.
         Under AMP pass a scaled loss and call amp.unscale(g) before computing the penalty.
+        Do not change requires_grad of a tensor between the forward pass and a pass with
+        create_graph=True, because g may omit paths to a tensor that was frozen at that time.
 
     Example:
         >>> # WGAN-GP: loss + 10 * mean((||dD/dx|| - 1)**2)
