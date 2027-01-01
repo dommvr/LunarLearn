@@ -1,6 +1,10 @@
+from contextlib import nullcontext
+
 import numpy as np
+import pytest
 
 from lunarlearn.core import Tensor
+from lunarlearn.core.backend import backend
 from lunarlearn.nn.optim.optimizers.sgd import SGD
 from lunarlearn.quantization.quantized_model import QuantizedModel
 
@@ -49,3 +53,13 @@ def test_sgd_updates_master_and_next_forward(device):
     updated = WEIGHTS - .25
     np.testing.assert_allclose(model.weight.master.numpy(), updated)
     np.testing.assert_allclose(wrapped(x).numpy(), nf4_reference(updated, 2)[1], rtol=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["no_grad", "frozen"])
+def test_constant_weights_are_quantized(device, mode):
+    model = Linear()
+    model.weight.frozen = mode == "frozen"
+    wrapped = QuantizedModel(model, block_size=4)
+    with backend.no_grad() if mode == "no_grad" else nullcontext():
+        y = wrapped(Tensor(np.eye(2)))
+    np.testing.assert_allclose(y.numpy(), nf4_reference(WEIGHTS, 4)[1], rtol=1e-6)

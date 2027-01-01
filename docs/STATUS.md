@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja 2027-01-01 — F8.10 E, sesja 4. Plan zrealizowany, K-1027 zamknięte. F8.7 zamknięte po przeglądzie końcowym. F8.11 i F8.12 zrealizowane bez części odłożonych.
+Ostatnia aktualizacja 2027-01-01 — F8.13-C, przegląd kwantyzacji. Otwarte K-1051 (Z-330).
 
 ---
 
@@ -14,9 +14,59 @@ Ostatnia aktualizacja 2027-01-01 — F8.10 E, sesja 4. Plan zrealizowany, K-1027
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.13-C** (opcjonalny przegląd przez innego agenta), dalej F8.14. F8.13N zakończone (2027-01-01). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.14**. F8.13-C zakończone (2027-01-01), K-1051 czeka na decyzję (Z-330). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **F8.13N** `check.py affected --base a1802b4`, `a1802b4 + uncommitted changes`, i5-4460, GTX 1060. CPU 2339, wolne CPU 71, GPU bez `slow` 760 passed, 0 failed/skipped/xfailed. 188 s. Kod 1 tylko przez F401. Po usunięciu importu D-197, quick CPU 5 i GPU 4 passed, Ruff 6 bez wzrostu. **Ostatni check.py full** F8.10-C, `63c9370 + uncommitted changes` (tylko nowe testy), i5-4460, GTX 1060. CPU 23 197, wolne CPU 159, GPU bez `slow` 14 016 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 918 s. Ostatnie pełne `pytest -m gpu` na RTX 4090: F8.7 E6, `759649c (clean)`, 14 007 passed. |
+| Testy | **F8.13-C, ostatni check.py full** `540bbd7 + uncommitted changes` (tylko nowe testy), i5-4460, GTX 1060. CPU 23 237, wolne CPU 159, GPU bez `slow` 14 040 passed, 0 failed/skipped/xfailed. Ruff 6 bez wzrostu. 443 s. Ostatnie pełne `pytest -m gpu` na RTX 4090: F8.7 E6, `759649c (clean)`, 14 007 passed. |
+
+### Przegląd F8.13-C (2027-01-01)
+
+Claude Code. Zakres: `a1802b4`, `ac0847c`, `540bbd7` (Codex). i5-4460, GTX 1060, bez poda. **Jedna uwaga poważna (K-1051, Z-330), dwie drobne.** Naprawy 12 K są poprawne i usuwają przyczyny. Diff testów w F8.13N to zdjęte markery i import z D-295. Opisy commitów zgodne z kodem. Biblioteka i dotychczasowe testy bez zmian.
+
+**Poważne, K-1051.** Model z `checkpoint` lub `CheckpointBlock` w `QuantizedModel` dostaje po cichu błędne gradienty. Forward i strata są poprawne, ale backward po wyjściu z kontekstu powtarza segment z pełnymi wagami. Błąd względny (maksimum na tablicę wag) 6–28% na CPU i GPU. To zwykłe użycie, bo `QuantizedModel.forward` zawsze zamyka kontekst przed backward.
+
+**Drobne, bez K.**
+- `fake_quantize_8bit` zostawia NaN, a torch zwraca dolną granicę zakresu (sonda: −1 dla s = 0,1 i z = 10). Docstring o tym nie mówi. NaN jest tu lepszy, bo nie ukrywa błędu.
+- Tensor całkowitoliczbowy w `fake_quantize_8bit` jest obcinany bez błędu ([1, 2] przy s = 0,3 daje [0, 2] zamiast [0,9, 2,1]). Docstring wymaga typu zmiennoprzecinkowego.
+
+**Losowe tensory wobec torch**, biblioteka z `540bbd7`, skale 10⁻³–10², z od 0 do 255, 0–4 wymiary, wartości także poza zakresem.
+
+| Sprawdzenie | CPU | GTX 1060 |
+|---|---|---|
+| Afiniczne 8 bitów, float32 i float16 z dala od remisów, 200 tensorów na typ | 0 różnic wartości i gradientu | 0 różnic |
+| Remisy x/s = k + 0,5 | różnice o 1 kod, w osobnej serii 1500 tensorów na typ tylko przy remisie | różnice o 1 kod |
+| NF4 wobec wzoru, bloki 1–1000, float64 i float32 | maks. 4,0e−8 | maks. 4,0e−8 |
+| FP8, wszystkie 31 744 nieujemne skończone wartości half wobec torch | 0 różnic | 0 różnic |
+| Druga pochodna obu STE wobec torch | 6,3e−8 | 4,9e−8 |
+
+Przy remisach wynik zależy od zaokrąglenia: torch mnoży przez odwrotność skali w float32, LunarLearn dzieli, jak we wzorze. Dla NF4 w half trzy wartości na GPU wybrały sąsiedni poziom niż wzór w float64. Kody CPU i GPU dla 600 innych tensorów half są identyczne.
+Zgodne także: LoRA (baza i czynniki kwantyzowane), AMP, zagnieżdżone konteksty i cztery wątki naraz. Przy normalizacji wag sprawdzono tylko, że gradienty docierają do wszystkich wag.
+
+**Trening MLP** 2-32-32-1 (1185 wag), y = sin(2x₁)·x₂, 256 punktów, SGD 0,1, 300 kroków, float32, trzy ziarna na CPU i trzy na GPU. Strata maleje w każdym przebiegu. Dane dla slotu `quantization.error`, zakres z sześciu przebiegów:
+
+| Wagi | Strata końcowa | RMSE wag po treningu | Rozmiar |
+|---|---|---|---|
+| float32 | 0,086–0,206 | 0 | 4740 B |
+| 8 bitów, skala z min i max tablicy | 0,097–0,146 | 0,0014–0,0018 | 1215 B |
+| NF4, blok 64 | 0,120–0,161 | 0,0206–0,0217 | 614 B |
+
+Dla 8 bitów wzór √(s²/12) daje to samo RMSE z dokładnością do 3,3%. Każda wartość zgadza się ze wzorem kwantyzacji do 1,3e−7 (8 bitów) i 3,0e−8 (NF4). Rozmiar 8 bitów liczy bajt na wagę oraz skalę i punkt zerowy (5 B) na tablicę. Na GPU ziarno nie ustalało inicjalizacji, więc trybów nie należy tam porównywać między sobą.
+
+**Dopisane testy.** `mutate.py --gpu` na starych testach wykrył 9 z 23 uszkodzeń. Nowe testy wykrywają pozostałe 14 (`mutate.py`, CPU, 14/14).
+
+| Uszkodzenia, wcześniej niewykryte | Nowy test |
+|---|---|
+| Reguły STE dla `create_graph=True` (8 bitów bez maski, NF4 podwojony) | `test_utils.py::test_second_order_ste` |
+| Brak walidacji skali, punktu zerowego i rozmiaru bloku | `test_affine_rejects_invalid_arguments`, `test_rejects_invalid_block_size` |
+| Rozmiar bloku kontekstu, `enabled=False` wewnątrz kontekstu, za wczesne przywrócenie metody | `test_quantization.py::test_nested_scopes` |
+| Hook widzi kwantyzację albo nie działa | `test_activation_hook_sees_only_layer_operation` |
+| `bits=8` przyjęte po cichu | `test_unsupported_bits` |
+| Wagi bez kwantyzacji w `no_grad` i po zamrożeniu, pominięty rozmiar bloku modelu | `test_quantized_model.py::test_constant_weights_are_quantized` |
+
+`test_affine_random_float32` dodaje porównanie z torch w float32. Testu K-1051 nie ma w repo, bo pada na obecnym kodzie.
+
+**Weryfikacja.** `check.py full` przeszedł, liczby w wierszu „Testy”.
+
+**Optymalizacje.** Autor nie podał pomiaru, a wersja sprzed naprawy nie działała, więc `compare.py` nie ma z czym porównać. NF4 dla 4 mln wag zajmuje pojedynczo ok. 0,35 s na CPU i 9 ms na GTX 1060 (i5-4460). Kod nie ma pętli po blokach. Łatwego zysku nie znalazłem.
 
 ### F8.13N — naprawa kwantyzacji (2027-01-01)
 
@@ -2651,6 +2701,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- **F8.13N** `check.py affected --base a1802b4`, `a1802b4 + uncommitted changes`, i5-4460, GTX 1060. CPU 2339, wolne CPU 71, GPU bez `slow` 760 passed, 0 failed/skipped/xfailed. 188 s. Kod 1 tylko przez F401. Po usunięciu importu D-197, quick CPU 5 i GPU 4 passed, Ruff 6 bez wzrostu.
 - **F8.13** `check.py affected --base cf5bff7` wybrał komplet, `cf5bff7 + uncommitted changes`, i5-4460, GTX 1060. CPU 23 205 passed i 14 xfailed, wolne CPU 159 passed, GPU bez `slow` 14 020 passed i 14 xfailed, 0 failed/skipped. Ruff 7 bez wzrostu. 836 s.
 
 - **F8.10-C**, `check.py full`, `63c9370 + uncommitted changes` (tylko nowe testy), i5-4460, GTX 1060. CPU 23 197, wolne CPU 159, GPU bez `slow` 14 016 passed, 0 failed/skipped/xfailed. Ruff 7 bez wzrostu. 918 s.
@@ -2781,7 +2832,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L2, wyniki także na GTX 1060 | F5.10: wszystkie klasy zgodne ze scikit-learn, otwarte tylko K-719 (naprawione w F6.1).  `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. F5.3: `preprocessing` zgodny ze scikit-learn w zwykłych przypadkach (L2, wartości także na GTX 1060), kontrakt D-139 w rejestrze testów. F5.3N: `ml/base.py` i `preprocessing` spełniają kontrakt na CPU i GTX 1060, bez xfaili. Pozostałe rodziny: tylko sonda F4.11 („Punkt kontrolny F4” w §1). F5.4N: `linear` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), `ml/base.py` i `preprocessing` bez otwartych K. F5.5N: `tree` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), z `sample_weight` i `max_features`. F5.6: `ensemble` ma testy wobec scikit-learn, predykcje GradientBoostingRegressor są z nim zgodne, a naprawy wszystkich sześciu klas (w tym kontrakt) robi F5.6N. F5.6N: `ensemble` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060). Otwarte w F5: K-658, K-659 i K-702 (`recommender`), K-674, K-705 (identyfikatory), K-709, K-719. F5.4a: `eps` i `tol` w `linear` nie zależą od jednostek danych, a kolumny liniowo zależne nie dają NaN. F5.5: `tree` bez wag i `max_features` zgodne ze scikit-learn na danych bez remisów (CPU i GTX 1060); otwarte K-664, K-665, K-720, K-721 i kontrakt. F5.7: `svm` zgodne ze scikit-learn w zwykłych przypadkach, `naive_bayes` i `neighbors` w float64 poza K-670 i K-712, kontrakt w rejestrze z xfailami do F5.7N. F5.7N: `svm`, `naive_bayes` i `neighbors` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), bez xfaili w `tests/ml`. F5.8: `cluster` i `decomp` mają testy wobec scikit-learn (CPU i GTX 1060) z xfailami do F5.8N, nowe K-730–K-732. F5.8N: `cluster` i `decomp` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), bez xfaili. F5.8N-C: przegląd bez poważnych uwag. Otwarte: K-733–K-736. F5.9: `recommender` zgodny z pętlą SGD w NumPy (L2, kontrakt i kroki także na GTX 1060). Wszystkie rodziny spełniają kontrakt D-139. F6.0a: `feature_importances_` i `DBSCAN` zgodne ze scikit-learn na CPU i GTX 1060. F6.1: `fit` z NaN albo inf w modelu zgłasza `ValueError` i zachowuje poprzedni model. F6.1a: poprawne wyniki KNN, LinearRegression, Ridge (`alpha=0`) i MultinomialNB dla skrajnych cech w float32, `ValueError` zamiast cichych złych wag w LinearSVC i w LogisticRegression pod AMP. F8.4 naprawia K-766 w skalowaniu, imputacji i KNN oraz K-767 i K-778. F8.4a zamyka K-766 dla y w regresji, K-1000 w DBSCAN, K-1001 w MinMaxScaler i K-1002 w LogisticRegression. Poziom L2 bez zmian. |
 | Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | F6.6b: K-780–K-784 naprawione, kodowanie BPE bez wzorca ok. 18 razy szybsze przy 100 tys. znaków, z tymi samymi numerami. Krok E i log-wiarygodność Unigram zgodne z wyliczeniem wszystkich segmentacji w ułamkach, `merges` i `encode` BPE zgodne z prostą pętlą na kawałkach (F6.2). Sprawdzono też zapis i odczyt, stare pliki, oba silniki regex oraz białe znaki w cyklu encode/decode (F3.12). |
 | Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L2 częściowo | F2.6aN potwierdza History (CSV i JSON na CPU i GPU) oraz bar dla znanej i nieznanej długości. F4.2 potwierdza odczyt History i wykresy z atrapą, GradsLogger oraz zespolone wartości JSON na CPU i GTX 1060 (`4edbf71 + uncommitted changes`). Serializacja obiektów L1. Plik stanu NPZ L4 (F4.3-E, sesja 3, CPU i GTX 1060, `51dfa93 + uncommitted changes`). |
-| Kwantyzacja | `quantization/` | Zostaje | L2 | L2 | F8.13N (`ac0847c`), CPU i GTX 1060. NF4 i FP8, afiniczne 8 bitów, STE, stan modelu i krok SGD. |
+| Kwantyzacja | `quantization/` | Zostaje | L2 | L2 | F8.13N (`ac0847c`), CPU i GTX 1060. NF4 i FP8, afiniczne 8 bitów, STE, stan modelu i krok SGD. F8.13-C: zgodne z torch na losowych danych, z `checkpoint` błędne gradienty (K-1051). |
 | Regularyzatory drugiego rzędu | `nn/regularizers/jacobian.py`, `hessian_trace.py`, `contractive.py` | Zostaje | L2 | L4 | F8.11 (`b4ca1de`), odmrożone (D-285). Wartości i gradienty zgodne z `torch.autograd.functional` na CPU i GTX 1060, `Trainer` zgodny z pętlą torch, także z AMP. K-014, K-644 i K-1028–K-1031 zamknięte. F8.11b (D-287) potwierdza Jacobian i HessianTrace w Trainer bez hooków, także w sumie kar. F8.11c potwierdza z torch kary L2 warstw i parametrów obok samej kary partii, w obu `combine_mode`, z akumulacją i AMP. |
 
 ---
@@ -3362,6 +3413,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1048 | naprawione w F8.13N (`ac0847c`) | `quantization/quantized_model.py:24–25,34–36` | Niespójny zapis i odczyt wag. quantize_4bit zwraca trójkę z kształtem, zapis oczekuje pary, odczyt trójki i wywołuje nieistniejące name_parameters. |
 | K-1049 | naprawione w F8.13N (`ac0847c`) | `quantization/quantized_model.py:19–21` | Kluczem cache jest tylko nazwa. Po load_state_dict lub kroku SGD model pomija ponowną kwantyzację zmienionych danych. |
 | K-1050 | naprawione w F8.13N (`ac0847c`) | `quantization/quantized_model.py:33–36` | Nadpisanie param.master wynikiem dekwantyzacji pod no_grad odcina gradient i usuwa pełne wagi potrzebne do kroku SGD. |
+| K-1051 | otwarte | `quantization/quantization.py:18–27`, `core/tensor/utils.py:577–578` (`checkpoint`) | F8.13-C, CPU i GTX 1060, `540bbd7 (clean)`. `checkpoint` odtwarza przy backward ustawienia backendu i AMP, ale nie kontekst kwantyzacji. `QuantizedModel(CheckpointBlock(net))` liczy forward z NF4, a powtórzenie z pełnymi wagami. Strata jest ta sama, gradienty różnią się o 6–28% bez błędu ani ostrzeżenia. Odwrotnie tak samo: zwykły forward i backward wewnątrz `quantization_autocast` kwantyzuje powtórzenie. Backward wewnątrz tego samego kontekstu daje poprawny wynik (obejście). Propozycja Z-330. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -3380,7 +3432,7 @@ Przydział po F7.18 (D-249, Z-297):
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`, F7 w `docs/archive/F7.md`.
-Ostatni numer: Z-328.
+Ostatni numer: Z-330.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -3446,3 +3498,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-327 | 2027-01-01 | F8.12-C, Claude Code | **K-1040**, niepilna, małe T+N w `nn/gans/utils.py`. Rekomendacja: różniczkować `scale_loss(suma/N)` i po `unscale` pomnożyć przez N. Prototyp: `inf` 0/120 zamiast 35/120, tyle samo kroków D. Wariant (b): opisać `inf` przy pominiętym kroku w docstringu. Osobno, także bez kary: skaler (wzrost co 5 dobrych kroków) pomija w tym przykładzie 35 ze 120 kroków D, bo S wraca do 65536. Można rozważyć rzadszy wzrost w F8.15. | przyjęta (właściciel, 2027-01-01, D-292) → F8.12b wykonane, częstość wzrostu skali → F8.15 |
 | Z-328 | 2027-01-01 | F8.12-C, Claude Code | **R1 z każdą stratą**, niepilna. D-291 wymaga `wasserstein` dla obu kar, a Mescheder i in. (2018) badają R1 ze stratą `vanilla`. Sonda F8.12-C potwierdza zgodność wszystkich czterech strat z torch. Propozycja: zostawić ograniczenie tylko dla `standard` albo znieść je całkiem. Wymaga zmiany `test_non_wasserstein_penalty` i `test_penalty_enabled_later`, więc decyzji właściciela. | przyjęta (właściciel, 2027-01-01, D-292) → F8.12b wykonane, ograniczenie zostaje tylko dla `standard` |
 | Z-329 | 2027-01-01 | F8.10-C, Claude Code | **K-1041**, niepilna. Rekomendacja: nie zmieniać kodu, tylko dopisać w docstringu `autograd.grad`, że `requires_grad` wejść nie należy zmieniać między forwardem a pochodną z grafem, przy okazji innego zadania. Biblioteka tego nie robi (D-284), a torch ma podobne ograniczenie. Wariant (b): na czas reguły włączać śledzenie rodziców, jak krok 12e w `checkpoint`. To małe T+N, ale zmienia rdzeń i budowę grafu drugiego rzędu. | przyjęta (właściciel, 2027-01-01, D-293) → docstring dopisany od razu |
+| Z-330 | 2027-01-01 | F8.13-C, Claude Code | **K-1051**, małe T+N przed F8.15, niepilna (F8.14 nie używa kwantyzacji). Rekomendacja: `checkpoint` zapamiętuje ustawienie kwantyzacji z forwardu i odtwarza je w powtórzeniu, tak jak `autocast`. Prototyp, który ponownie otwiera kontekst wokół `fn`, daje błąd 0 na CPU i GPU. Zmienia `core/tensor/utils.py`, więc wymaga `check.py full`. Rdzeń nie powinien importować `quantization/`, więc ustawienie trzeba umieścić w rdzeniu. Wariant (b): opisać ograniczenie w docstringach `QuantizedModel` i `checkpoint`. W tym samym zadaniu dopisać w docstringu `fake_quantize_8bit` zachowanie dla NaN. | otwarta |

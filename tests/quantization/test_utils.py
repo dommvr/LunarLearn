@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from lunarlearn.core import Tensor
+from lunarlearn.core import Tensor, autograd
 from lunarlearn.core.backend import backend
 from lunarlearn.quantization import dequantize_4bit, quantize_4bit, utils
 
@@ -123,3 +123,58 @@ def test_fake_quantize_4bit_bypass(device):
     x = Tensor(_VALUES, requires_grad=True)
     with backend.no_grad():
         assert utils.fake_quantize_4bit(x) is x
+
+
+def test_affine_random_float32(device):
+    # Stay away from ties, where torch multiplies by a rounded 1/scale.
+    rng = np.random.default_rng(3)
+    for scale, z in [(0.013, 0), (0.4, 91), (7.3, 255)]:
+        units = rng.integers(-z - 40, 296 - z, size=(4, 16)) + rng.uniform(-0.3, 0.3, size=(4, 16))
+        values = (units * scale).astype(np.float32)
+        upstream = rng.standard_normal(values.shape).astype(np.float32)
+        ref = torch.tensor(values, requires_grad=True)
+        result = torch.fake_quantize_per_tensor_affine(ref, scale, z, 0, 255)
+        result.backward(torch.tensor(upstream))
+
+        x = Tensor(values, dtype="float32", requires_grad=True)
+        y = utils.fake_quantize_8bit(x, scale, z)
+        y.backward(backend.xp.asarray(upstream))
+        assert y.device == device and y.dtype == np.float32
+        np.testing.assert_allclose(y.numpy(), result.detach().numpy(), rtol=1e-6)
+        np.testing.assert_array_equal(backend.to_device(x.grad, "cpu"), ref.grad.numpy())
+
+
+@pytest.mark.parametrize("bits", [4, 8])
+def test_second_order_ste(device, bits):
+    x = Tensor(_VALUES, requires_grad=True)
+    if bits == 4:
+        y = utils.fake_quantize_4bit(x, block_size=2)
+        q, mask = nf4_reference(_VALUES, 2)[1], np.ones_like(_VALUES)
+    else:
+        # Codes are round(x/0.01) + 100, so -2 and 1.6 or more would be clipped.
+        y = utils.fake_quantize_8bit(x, scale=0.01, zero_point=100)
+        codes = np.rint(_VALUES / 0.01) + 100
+        q, mask = (np.clip(codes, 0, 255) - 100) * 0.01, (codes >= 0) & (codes <= 255)
+        assert not mask.all()
+    # L = sum(y**3) gives g = 3 y**2 m, and d sum(g**2)/dx = 2 g * 6 y m = 36 y**3 m.
+    first, = autograd.grad((y * y * y).sum(), [x], create_graph=True)
+    second, = autograd.grad((first * first).sum(), [x])
+    np.testing.assert_allclose(first.numpy(), 3 * q**2 * mask, rtol=1e-6)
+    np.testing.assert_allclose(second.numpy(), 36 * q**3 * mask, rtol=1e-6)
+
+
+@pytest.mark.parametrize("scale,zero_point,message", [
+    (0., 0, "scale"), (-1., 0, "scale"), (np.inf, 0, "scale"), (np.nan, 0, "scale"),
+    (1., -1, "zero_point"), (1., 256, "zero_point"), (1., np.nan, "zero_point"),
+])
+def test_affine_rejects_invalid_arguments(lunar, scale, zero_point, message):
+    with pytest.raises(ValueError, match=message):
+        utils.fake_quantize_8bit(Tensor([1.]), scale, zero_point)
+
+
+@pytest.mark.parametrize("block_size", [0, -2, 2.5])
+def test_rejects_invalid_block_size(lunar, block_size):
+    with pytest.raises(ValueError, match="block_size"):
+        quantize_4bit(Tensor([1.]), block_size)
+    with pytest.raises(ValueError, match="block_size"):
+        dequantize_4bit(Tensor([0], dtype=np.uint8), Tensor([0], dtype=np.uint8), block_size, (1,))
